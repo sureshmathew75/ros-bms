@@ -4301,25 +4301,24 @@ Thank you for your cooperation.`,
     }
     return false;
   };
-  const filtered=returns.filter(r=>{
-    const matchStatus=filter==="ACTIVE"?ACTIVE_STATUSES.includes(r.status)&&!isExpiredCard(r)
-      :filter==="EXPIRED"?isExpiredCard(r)
-      :filter==="EXCHANGE_PROGRESS"?isExchangeInProgress(r)
-      :filter==="RETURN_RECEIVED"?(r.status==="RETURN_RECEIVED"&&!isExchangeInProgress(r))
-      :r.status===filter;
-    const q=search.toLowerCase();
-    const matchSearch=!q||String(r.id||"").toLowerCase().includes(q)||String(r.customer||"").toLowerCase().includes(q)||String(r.saleId||"").toLowerCase().includes(q)||String(r.phone||"").includes(q);
-    return matchStatus&&matchSearch;
-  });
+  const inTab=(r,key)=>key==="ACTIVE"?ACTIVE_STATUSES.includes(r.status)&&!isExpiredCard(r)
+      :key==="EXPIRED"?isExpiredCard(r)
+      :key==="EXCHANGE_PROGRESS"?isExchangeInProgress(r)
+      :key==="RETURN_RECEIVED"?(r.status==="RETURN_RECEIVED"&&!isExchangeInProgress(r))
+      :r.status===key;
+  const q=search.trim().toLowerCase();
+  const matchesSearch=r=>String(r.id||"").toLowerCase().includes(q)||String(r.customer||"").toLowerCase().includes(q)||String(r.saleId||"").toLowerCase().includes(q)||String(r.phone||"").includes(q)||String(r.item||"").toLowerCase().includes(q);
+  // While something is typed in the search box, every status is searched (the tab only filters when the box is empty)
+  const filtered=returns.filter(r=>q?matchesSearch(r):inTab(r,filter));
   // Exchange in Progress reads oldest-first — the longest-waiting exchange
   // (by when it was physically received) should surface at the top.
-  if(filter==="EXCHANGE_PROGRESS"){
+  if(filter==="EXCHANGE_PROGRESS"&&!q){
     filtered.sort((a,b)=>(a.receivedDate||"").localeCompare(b.receivedDate||""));
   }
 
   // Refund Method / Refunded To only make sense once money has actually
   // moved — hide them on tabs where nothing's been refunded yet.
-  const showRefundCols = filter==="REFUNDED" || filter==="EXCHANGE_REFUND";
+  const showRefundCols = q ? filtered.some(r=>r.status==="REFUNDED"||r.status==="EXCHANGE_REFUND") : (filter==="REFUNDED" || filter==="EXCHANGE_REFUND");
 
   const counts={
     ACTIVE:returns.filter(r=>ACTIVE_STATUSES.includes(r.status)&&!isExpiredCard(r)).length,
@@ -4425,13 +4424,15 @@ Thank you for your cooperation.`,
             {key:"UPFRONT_REFUNDS", label:"💸 Upfront Refunds"},
             {key:"GIFT_VOUCHERS", label:"🎁 Gift Vouchers"},
           ].map(f=>{
-            const n = f.key==="UPFRONT_REFUNDS" ? upfrontRefunds.length : f.key==="GIFT_VOUCHERS" ? giftVouchers.length : counts[f.key];
+            const isRet = f.key!=="UPFRONT_REFUNDS" && f.key!=="GIFT_VOUCHERS";
+            const n = q && isRet ? returns.filter(r=>matchesSearch(r)&&inTab(r,f.key)).length : (f.key==="UPFRONT_REFUNDS" ? upfrontRefunds.length : f.key==="GIFT_VOUCHERS" ? giftVouchers.length : counts[f.key]);
             return (
             <button key={f.key} onClick={()=>setFilter(f.key)}
               style={{padding:"5px 14px",borderRadius:999,fontSize:11,fontWeight:700,cursor:"pointer",fontFamily:"inherit",
-                border:"1px solid "+(filter===f.key?shop.accent:"#e2e8f0"),
-                background:filter===f.key?shop.accent:"white",
-                color:filter===f.key?"white":"#64748b"}}>
+                border:"1px solid "+(filter===f.key&&!(q&&isRet)?shop.accent:(q&&isRet&&n>0?shop.accent+"88":"#e2e8f0")),
+                background:filter===f.key&&!(q&&isRet)?shop.accent:"white",
+                opacity:q&&isRet&&n===0?0.5:1,
+                color:filter===f.key&&!(q&&isRet)?"white":"#64748b"}}>
               {f.label}{n>0?` (${n})`:""}
             </button>
             );
@@ -4439,6 +4440,11 @@ Thank you for your cooperation.`,
         </div>
       </div>
 
+      {q && (
+        <div style={{margin:"0 12px 10px",padding:"8px 14px",borderRadius:10,background:"#eff6ff",border:"1px solid #bfdbfe",fontSize:12,color:"#1e40af",fontWeight:600}}>
+          🔎 Searching all statuses for "{search.trim()}" — {filtered.length} found. The number on each tab above is how many matches it holds.
+        </div>
+      )}
       {/* Table */}
       {/* Bulk action bar */}
       {selected.size>0&&(
