@@ -6,7 +6,8 @@ import { dbLoadDispatchLog, dbSaveDispatchEntry } from "../db";
 import { BankBadge, BankIcon, BankMenu } from "./BankLogos";
 import { shortfallForSales, shortfallMessage, listPriceOf, listPriceAmounts } from "../priceList";
 import ItemNameCleanup from "./ItemNameCleanup";
-import { returnPolicySection, addressCheckSection, inspectionNoticeSection, arrivalLine } from "../despatchMessage";
+import DespatchWordingEditor from "./DespatchWordingEditor";
+import { returnPolicySection, addressCheckSection, inspectionNoticeSection, arrivalLine, despatchSection } from "../despatchMessage";
 /* ─────────────────────────────────────────────────────────────────────────
    SALES PANEL
    Period definitions:
@@ -536,6 +537,7 @@ export default function SalesPanel({
   // Log once tracking + shipper are entered) — reserved for edge cases
   // like a no-tracking local delivery/pickup, or fixing a mistake.
   const isAdminRole = user?.role === "admin" || user?.role === "superadmin";
+  const [wordingOpen, setWordingOpen] = useState(false);   // admin: edit the despatch message wording
   /* Drag-to-reorder (month view only) */
   const [dragId, setDragId] = useState(null);
   const [waModal, setWaModal] = useState(null); // {phone,customerName,message} | null
@@ -929,73 +931,23 @@ ${inspectionNoticeSection(shop?.id)}
 
 ━━━━━━━━━━━━━━━━━━
 
-${addressCheckSection(shop?.id)}*🚚 YOUR DELIVERY*
-
-Kindly ask you to **monitor the tracking regularly** and let us know immediately if you notice anything unusual, such as:
-
-• An unexpected delivery delay
-• An incorrect or unusual tracking update
-• Any other issue with the movement of your parcel
-
-Early notification allows us to contact the carrier promptly and take the necessary steps to assist you.
+${addressCheckSection(shop?.id)}${despatchSection("delivery", shop?.id)}
 
 ━━━━━━━━━━━━━━━━━━
 
-*⚠️ IMPORTANT — MARKED AS DELIVERED*
-
-If the tracking shows that your parcel has been **delivered but you have not physically received it**, please contact us **on the same day**.
-
-This is extremely important because reporting the issue promptly gives us the best opportunity to contact the carrier, investigate the delivery and, where necessary, recover the parcel.
-
-If you notify us **on the same day that the parcel is marked as delivered**, we will take full responsibility for raising the matter with the carrier and will do everything reasonably possible to resolve it.
-
-If the issue is reported later, it may become more difficult for us to investigate or recover the parcel. Any loss arising from a delayed notification may therefore become the responsibility of the recipient, particularly where the carrier's investigation or recovery options have become limited.
+${despatchSection("markedDelivered", shop?.id)}
 
 ━━━━━━━━━━━━━━━━━━
 
-${returnPolicySection(shop?.id)}*📦 IF YOUR PARCEL IS RETURNED TO US*
-
-If a parcel is returned to us because of **repeated unsuccessful delivery attempts**, failure to receive the parcel, an incorrect/incomplete address, **non-payment of import charges or any levy on the parcel**, or other circumstances within the recipient's control, the responsibility for the resulting return rests with the recipient.
-
-Once the parcel is safely returned to us, we will be happy to arrange a **refund or exchange**, subject to our applicable return policy.
-
-Please note that any **additional shipping costs and other reasonable expenses incurred as a result of the parcel being returned and subsequently re-shipped** will be the responsibility of the recipient.
-
-We strongly recommend following the tracking updates and making the necessary arrangements to receive the parcel promptly to avoid these additional costs.
+${returnPolicySection(shop?.id)}${despatchSection("returnedParcel", shop?.id)}
 
 ━━━━━━━━━━━━━━━━━━
 
-*🌍 INTERNATIONAL ORDERS*
-
-For international shipments, customs regulations, import duties, taxes and clearance procedures vary from country to country.
-
-Depending on the destination country's applicable customs regulations and tariff policies, your parcel may be subject to:
-
-• Import duties
-• Customs charges
-• VAT or other taxes
-• Clearance or government-imposed fees
-
-These charges are determined by the **customs authorities of the destination country** and are completely outside our control.
-
-Any applicable customs or import charges are the **responsibility of the customer**.
-
-Please note that these charges are **not shipping charges**. We have already paid the applicable shipping cost for your parcel before dispatch.
-
-If required, we will be happy to provide the relevant **shipping invoice or proof of postage** upon request.
+${despatchSection("international", shop?.id)}
 
 ━━━━━━━━━━━━━━━━━━
 
-*💜 OUR COMMITMENT TO YOU*
-
-We genuinely appreciate your order and your trust in ${signOff}.
-
-Our aim is to make sure your parcel reaches you **safely and securely**. Your cooperation in checking the address, monitoring the tracking and informing us promptly of any unusual activity helps us resolve any delivery issues as quickly as possible.
-
-Thank you for your trust and continued support.
-
-We hope you enjoy your purchase! 💜
-*${signOff}*`;
+${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
   };
 
   const openTrackingWA = (sale, carrier, trackNo) => {
@@ -1685,6 +1637,17 @@ We hope you enjoy your purchase! 💜
                 cursor: "pointer", fontFamily: "inherit",
               }}>
               🛍️ Import from Shopify
+            </button>
+          )}
+          {isAdminRole && (
+            <button onClick={() => setWordingOpen(true)} title="Edit the wording of the 'ready to despatch' message sent to customers"
+              style={{
+                display: "flex", alignItems: "center", gap: 6,
+                padding: "8px 14px", borderRadius: 9, border: "1px solid #e2e8f0",
+                background: "white", color: "#374151", fontWeight: 700, fontSize: 13,
+                cursor: "pointer", fontFamily: "inherit",
+              }}>
+              ✉️ Message wording
             </button>
           )}
           {onReload && (
@@ -3858,6 +3821,11 @@ Thank you for your cooperation and for shopping with ${signOff}.`;
           </div>
         );
       })()}
+
+      {wordingOpen && isAdminRole && (
+        <DespatchWordingEditor shop={shop} shopId={shopId} user={user} onClose={() => setWordingOpen(false)}
+          preview={() => buildTrackingMsg({ customer: "Sample Customer", address: "12 Lake View Road, Kochi, Kerala 682001" }, "DTDC", "D1234567890")} />
+      )}
 
       {/* Linked Transactions detail popup — shown when clicking a "🔗 Linked" chip */}
       {linkedGroupView && (

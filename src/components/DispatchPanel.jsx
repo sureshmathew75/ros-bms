@@ -2,8 +2,9 @@ import { useState, useEffect, useMemo, useRef, Fragment } from "react";
 import { dbSaveDispatchEntry, dbLoadDispatchLog, dbDeleteDispatchEntry } from "../db";
 import { showAlert, showConfirm } from "./PopupHost";
 import AddressEntryModal from "./AddressEntryModal";
+import DespatchWordingEditor from "./DespatchWordingEditor";
 import { shortfallForSales, shortfallMessage } from "../priceList";
-import { returnPolicySection, addressCheckSection, inspectionNoticeSection, arrivalLine } from "../despatchMessage";
+import { returnPolicySection, addressCheckSection, inspectionNoticeSection, arrivalLine, despatchSection } from "../despatchMessage";
 
 /* ─────────────────────────────────────────────────────────────────────────
    DISPATCH PANEL  (all three shops — daily despatch log)
@@ -161,73 +162,23 @@ ${inspectionNoticeSection(shop?.id)}
 
 ━━━━━━━━━━━━━━━━━━
 
-${addressCheckSection(shop?.id)}*🚚 YOUR DELIVERY*
-
-Kindly ask you to **monitor the tracking regularly** and let us know immediately if you notice anything unusual, such as:
-
-• An unexpected delivery delay
-• An incorrect or unusual tracking update
-• Any other issue with the movement of your parcel
-
-Early notification allows us to contact the carrier promptly and take the necessary steps to assist you.
+${addressCheckSection(shop?.id)}${despatchSection("delivery", shop?.id)}
 
 ━━━━━━━━━━━━━━━━━━
 
-*⚠️ IMPORTANT — MARKED AS DELIVERED*
-
-If the tracking shows that your parcel has been **delivered but you have not physically received it**, please contact us **on the same day**.
-
-This is extremely important because reporting the issue promptly gives us the best opportunity to contact the carrier, investigate the delivery and, where necessary, recover the parcel.
-
-If you notify us **on the same day that the parcel is marked as delivered**, we will take full responsibility for raising the matter with the carrier and will do everything reasonably possible to resolve it.
-
-If the issue is reported later, it may become more difficult for us to investigate or recover the parcel. Any loss arising from a delayed notification may therefore become the responsibility of the recipient, particularly where the carrier's investigation or recovery options have become limited.
+${despatchSection("markedDelivered", shop?.id)}
 
 ━━━━━━━━━━━━━━━━━━
 
-${returnPolicySection(shop?.id)}*📦 IF YOUR PARCEL IS RETURNED TO US*
-
-If a parcel is returned to us because of **repeated unsuccessful delivery attempts**, failure to receive the parcel, an incorrect/incomplete address, **non-payment of import charges or any levy on the parcel**, or other circumstances within the recipient's control, the responsibility for the resulting return rests with the recipient.
-
-Once the parcel is safely returned to us, we will be happy to arrange a **refund or exchange**, subject to our applicable return policy.
-
-Please note that any **additional shipping costs and other reasonable expenses incurred as a result of the parcel being returned and subsequently re-shipped** will be the responsibility of the recipient.
-
-We strongly recommend following the tracking updates and making the necessary arrangements to receive the parcel promptly to avoid these additional costs.
+${returnPolicySection(shop?.id)}${despatchSection("returnedParcel", shop?.id)}
 
 ━━━━━━━━━━━━━━━━━━
 
-*🌍 INTERNATIONAL ORDERS*
-
-For international shipments, customs regulations, import duties, taxes and clearance procedures vary from country to country.
-
-Depending on the destination country's applicable customs regulations and tariff policies, your parcel may be subject to:
-
-• Import duties
-• Customs charges
-• VAT or other taxes
-• Clearance or government-imposed fees
-
-These charges are determined by the **customs authorities of the destination country** and are completely outside our control.
-
-Any applicable customs or import charges are the **responsibility of the customer**.
-
-Please note that these charges are **not shipping charges**. We have already paid the applicable shipping cost for your parcel before dispatch.
-
-If required, we will be happy to provide the relevant **shipping invoice or proof of postage** upon request.
+${despatchSection("international", shop?.id)}
 
 ━━━━━━━━━━━━━━━━━━
 
-*💜 OUR COMMITMENT TO YOU*
-
-We genuinely appreciate your order and your trust in ${signOff}.
-
-Our aim is to make sure your parcel reaches you **safely and securely**. Your cooperation in checking the address, monitoring the tracking and informing us promptly of any unusual activity helps us resolve any delivery issues as quickly as possible.
-
-Thank you for your trust and continued support.
-
-We hope you enjoy your purchase! 💜
-*${signOff}*`;
+${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
 };
 
 /* ── WaModal: mirrors the one in SalesPanel.jsx (files don't share
@@ -773,6 +724,7 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
   // Only admins/superadmins can delete a row — despatch staff can add,
   // edit, and notify, but not remove entries from the log.
   const isAdmin = user?.role === "admin" || user?.role === "superadmin";
+  const [wordingOpen, setWordingOpen] = useState(false);   // admin: edit the despatch message wording
   const isIndiaShop = shopId === "ros-india" || shopId === "ros-india-staff";
   const SHIPPERS = isIndiaShop ? IN_SHIPPERS : UK_SHIPPERS;
   // Default shipper pre-filled on new despatch rows — DTDC for India, Royal Mail for the UK shops.
@@ -1977,6 +1929,10 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
         } : {}),
       }}>
       {waModal && <WaModal data={waModal} onClose={() => { waModal.onSent && waModal.onSent(); setWaModal(null); }} />}
+      {wordingOpen && isAdmin && (
+        <DespatchWordingEditor shop={shop} shopId={shopId} user={user} onClose={() => setWordingOpen(false)}
+          preview={() => buildDispatchTrackingMsg({ customer: "Sample Customer", shipper: "DTDC", trackingNo: "D1234567890" }, shop, "12 Lake View Road, Kochi, Kerala 682001")} />
+      )}
       {addressModalUuid && (() => {
         const rowForAddress = entries.find(x => x.uuid === addressModalUuid);
         if (!rowForAddress) return null;
@@ -2206,6 +2162,7 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
                 <>
                   <button className="dx-btn" onClick={handlePrint} disabled={!exportEntries.length}>🖨️ Print / Export</button>
                   <button className="dx-btn" onClick={copyWeekList} disabled={!exportEntries.length}>📋 Copy List</button>
+                  {isAdmin && <button className="dx-btn" onClick={() => setWordingOpen(true)} title="Edit the wording of the 'ready to despatch' message sent to customers">✉️ Message wording</button>}
                   <button className="dx-hero" onClick={openAddModal} title="Add a sale to the Despatch Log"><span className="pl"><IcoPlus /></span> Add Despatch</button>
                 </>
               )}

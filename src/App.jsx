@@ -14,6 +14,7 @@ import ExplainShortModal from "./components/StockShortModal";
 import SaleLinkInput, { saleDateIso } from "./components/SaleLinkInput";
 import EditStockEntryModal from "./components/EditStockEntryModal";
 import SaleQuickView from "./components/SaleQuickView";
+import { setDespatchOverrides } from "./despatchMessage";
 import ReturnBrief from "./components/ReturnBrief";
 import Rosie, { rosieOutfitFor, OUTFITS, OUTFIT_LABELS } from "./components/Rosie";
 import ROSIE_HELLO_IMG from "./rosie-hello.png";       // exact 3D picture of Rosie, used in her panel
@@ -57,7 +58,7 @@ import { dbLoadSales, dbSaveSale, dbDeleteSale, dbSaveCustomer, dbLoadCustomers,
   dbLoadAuditDismissals, dbDismissAuditFinding,
   dbLoadAttendanceRecords, dbClockIn, dbClockOut, dbSetAttendanceRecord,
   dbLoadAttendanceHolidays, dbAddAttendanceHoliday, dbRemoveAttendanceHoliday,
-  dbLoadInventoryItems, dbAddInventoryItem, dbUpdateInventoryItem, dbDeleteInventoryItem, dbLoadInventoryMovements, dbAddInventoryMovement, dbLoadStockChecks, dbAddStockCheck, dbLoadStockShortages, dbAddStockShortage, dbCancelStockShortage, dbExplainStockShortage, dbExplainCorrection, dbUpdateInventoryMovement, dbLoadPriceOverrides, dbDeleteInventoryMovement, dbResetInventoryItems, dbSetInventoryItemOrder,
+  dbLoadInventoryItems, dbAddInventoryItem, dbUpdateInventoryItem, dbDeleteInventoryItem, dbLoadInventoryMovements, dbAddInventoryMovement, dbLoadStockChecks, dbAddStockCheck, dbLoadStockShortages, dbAddStockShortage, dbCancelStockShortage, dbExplainStockShortage, dbExplainCorrection, dbUpdateInventoryMovement, dbLoadPriceOverrides, dbLoadDespatchSections, dbDeleteInventoryMovement, dbResetInventoryItems, dbSetInventoryItemOrder,
   dbLoadUpfrontRefunds, dbAddUpfrontRefund, dbDeleteUpfrontRefund,
   dbLoadGiftVouchers, dbAddGiftVoucher, dbUpdateGiftVoucher, dbDeleteGiftVoucher,
   dbLoadStaffSalaries, dbSaveStaffSalary, dbLoadStaffPositions, dbSaveStaffPosition, dbLoadCarryForward, dbUpdateCarryForward,
@@ -7890,6 +7891,11 @@ const ShopDashboard=({shopId,onBack,user,onLogout,salesData,setSalesData,custome
   useEffect(()=>{
     if(!isPriceShop(shopId)) return;
     dbLoadPriceOverrides().then(rows=>{ if(rows) applyPriceOverrides(rows); }).catch(()=>{});
+  },[shopId]);
+  // Wording an admin changed in "Despatch message wording" (ready-to-despatch WhatsApp message) — loaded for everyone so staff send the same text.
+  useEffect(()=>{
+    const _sid=String(shopId).startsWith("ros-india")?"ros-india":shopId;
+    dbLoadDespatchSections(_sid).then(map=>setDespatchOverrides(_sid,map)).catch(()=>{});
   },[shopId]);
   // Re-fetch this shop's sales on mount — ensures data is fresh after page refresh
   useEffect(()=>{

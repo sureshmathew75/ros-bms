@@ -2566,3 +2566,29 @@ export const dbDeletePriceOverride = async (id) => {
   if (error) { console.error('Delete price override error:', error); return { error: error.message }; }
   return { ok: true };
 };
+
+/* ── Despatch message wording changed by an admin in ORBIT (table: despatch_message_sections.sql).
+   One row per shop + section; the text sits on top of the original wording in despatchMessage.js. Deleting a row = back to the original.
+   dbLoadDespatchSections returns { sectionKey: text } (empty if none / table not created yet). ── */
+export const dbLoadDespatchSections = async (shopId) => {
+  if (!sb) return {};
+  const { data, error } = await sb.from('despatch_message_sections').select('*').eq('shop_id', shopId);
+  if (error) { console.warn('Load despatch sections error (run despatch_message_sections.sql?):', error.message); return {}; }
+  const out = {};
+  (data || []).forEach(r => { if (r.body && String(r.body).trim()) out[r.section_key] = r.body; });
+  return out;
+};
+export const dbSaveDespatchSection = async (shopId, key, body, by = '') => {
+  if (!sb) return { error: 'No Supabase client' };
+  const { error } = await sb.from('despatch_message_sections').upsert(
+    { shop_id: shopId, section_key: key, body, updated_by: by || '', updated_at: new Date().toISOString() },
+    { onConflict: 'shop_id,section_key' });
+  if (error) { console.error('Save despatch section error:', error); return { error: error.message }; }
+  return { ok: true };
+};
+export const dbResetDespatchSection = async (shopId, key) => {
+  if (!sb) return { error: 'No Supabase client' };
+  const { error } = await sb.from('despatch_message_sections').delete().eq('shop_id', shopId).eq('section_key', key);
+  if (error) { console.error('Reset despatch section error:', error); return { error: error.message }; }
+  return { ok: true };
+};
