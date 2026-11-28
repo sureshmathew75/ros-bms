@@ -3135,21 +3135,23 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
                       <button onClick={()=>setExplainReq(pend)} title="This item was not found in a stock check — explain what happened"
                         style={{marginTop:4,padding:"3px 9px",borderRadius:999,border:"1px solid #fecaca",background:"#fee2e2",color:"#b91c1c",fontWeight:800,fontSize:10.5,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>⚠ Not found · Explain</button>
                     )}
-                    {!pend && isAdminUser && inOffice(r) && (
-                      <button onClick={async()=>{ if(await showConfirm("Ask staff to explain this item?\n\n"+(r.item||"Item")+" — "+(r.customer||"")+"\n\nUse this when it is not in the office although the system says it is.")) await askStaff([r]); }}
-                        title="Not in the office? Ask staff to explain"
-                        style={{marginTop:4,padding:"2px 8px",borderRadius:999,border:"1px dashed #cbd5e1",background:"transparent",color:"#94a3b8",fontWeight:700,fontSize:10,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>🚩 Not found?</button>
-                    )}
                     {!pend && inOffice(r) && (()=>{
+                      // Not found? · Verify · Verified date — one compact line so the row stays short
                       const vAge = r.stockVerifiedAt ? daysSince(r.stockVerifiedAt) : null;
                       const stale = vAge===null || vAge>VERIFY_STALE_DAYS;
                       return (
-                        <div style={{marginTop:5,display:"flex",flexDirection:"column",alignItems:"flex-start",gap:3}}>
-                          <span style={{fontSize:10.5,fontWeight:700,color:stale?"#b45309":"#166534"}}>
-                            {r.stockVerifiedAt ? "✓ Verified "+fmtDate(r.stockVerifiedAt)+(r.stockVerifiedBy?" · "+r.stockVerifiedBy:"")+(stale?" · "+vAge+" days ago":"") : "Not verified yet"}
-                          </span>
+                        <div style={{marginTop:4,display:"flex",alignItems:"center",gap:5,flexWrap:"nowrap",whiteSpace:"nowrap"}}>
+                          {isAdminUser && (
+                            <button onClick={async()=>{ if(await showConfirm("Ask staff to explain this item?\n\n"+(r.item||"Item")+" — "+(r.customer||"")+"\n\nUse this when it is not in the office although the system says it is.")) await askStaff([r]); }}
+                              title="Not in the office? Ask staff to explain"
+                              style={{padding:"2px 8px",borderRadius:999,border:"1px dashed #cbd5e1",background:"transparent",color:"#94a3b8",fontWeight:700,fontSize:10,cursor:"pointer",fontFamily:"inherit"}}>🚩 Not found?</button>
+                          )}
                           <button onClick={()=>setVerifyRet(r)} title="I saw this item in the office — save today's date (or another date)"
-                            style={{padding:"2px 9px",borderRadius:999,border:"1px solid #bbf7d0",background:"#f0fdf4",color:"#166534",fontWeight:800,fontSize:10,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>✓ Verify in stock</button>
+                            style={{padding:"2px 9px",borderRadius:999,border:"1px solid #bbf7d0",background:"#f0fdf4",color:"#166534",fontWeight:800,fontSize:10,cursor:"pointer",fontFamily:"inherit"}}>✓ Verify</button>
+                          <span title={r.stockVerifiedAt?"Verified in stock on "+fmtDate(r.stockVerifiedAt)+(r.stockVerifiedBy?" by "+r.stockVerifiedBy:""):"Nobody has verified this item in stock yet"}
+                            style={{fontSize:10.5,fontWeight:700,color:stale?"#b45309":"#166534"}}>
+                            {r.stockVerifiedAt ? "✓ "+fmtDate(r.stockVerifiedAt)+(r.stockVerifiedBy?" · "+r.stockVerifiedBy:"")+(stale?" · "+vAge+"d ago":"") : "Not verified"}
+                          </span>
                         </div>
                       );
                     })()}
