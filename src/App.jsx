@@ -14,6 +14,7 @@ import ExplainShortModal from "./components/StockShortModal";
 import SaleLinkInput, { saleDateIso } from "./components/SaleLinkInput";
 import EditStockEntryModal from "./components/EditStockEntryModal";
 import SaleQuickView from "./components/SaleQuickView";
+import { ReturnCheckModal, ExplainMissingReturnModal } from "./components/ReturnedStockModals";
 import { setDespatchOverrides } from "./despatchMessage";
 import ReturnBrief from "./components/ReturnBrief";
 import Rosie, { rosieOutfitFor, OUTFITS, OUTFIT_LABELS } from "./components/Rosie";
@@ -58,7 +59,7 @@ import { dbLoadSales, dbSaveSale, dbDeleteSale, dbSaveCustomer, dbLoadCustomers,
   dbLoadAuditDismissals, dbDismissAuditFinding,
   dbLoadAttendanceRecords, dbClockIn, dbClockOut, dbSetAttendanceRecord,
   dbLoadAttendanceHolidays, dbAddAttendanceHoliday, dbRemoveAttendanceHoliday,
-  dbLoadInventoryItems, dbAddInventoryItem, dbUpdateInventoryItem, dbDeleteInventoryItem, dbLoadInventoryMovements, dbAddInventoryMovement, dbLoadStockChecks, dbAddStockCheck, dbLoadStockShortages, dbAddStockShortage, dbCancelStockShortage, dbExplainStockShortage, dbExplainCorrection, dbUpdateInventoryMovement, dbLoadPriceOverrides, dbLoadDespatchSections, dbDeleteInventoryMovement, dbResetInventoryItems, dbSetInventoryItemOrder,
+  dbLoadInventoryItems, dbAddInventoryItem, dbUpdateInventoryItem, dbDeleteInventoryItem, dbLoadInventoryMovements, dbAddInventoryMovement, dbLoadStockChecks, dbAddStockCheck, dbLoadStockShortages, dbAddStockShortage, dbCancelStockShortage, dbExplainStockShortage, dbExplainCorrection, dbUpdateInventoryMovement, dbLoadPriceOverrides, dbLoadDespatchSections, dbLoadReturnStockRequests, dbAddReturnStockRequests, dbCancelReturnStockRequest, dbExplainReturnStockRequest, dbDeleteInventoryMovement, dbResetInventoryItems, dbSetInventoryItemOrder,
   dbLoadUpfrontRefunds, dbAddUpfrontRefund, dbDeleteUpfrontRefund,
   dbLoadGiftVouchers, dbAddGiftVoucher, dbUpdateGiftVoucher, dbDeleteGiftVoucher,
   dbLoadStaffSalaries, dbSaveStaffSalary, dbLoadStaffPositions, dbSaveStaffPosition, dbLoadCarryForward, dbUpdateCarryForward,
@@ -2894,13 +2895,14 @@ const STOCK_STATUS_OPTIONS=[
   {key:"in_office",   label:"In Office",    color:"#166534", bg:"#f0fdf4"},
   {key:"handed_over", label:"Handed Over",  color:"#1d4ed8", bg:"#eff6ff"},
   {key:"resold",      label:"Resold",       color:"#7c3aed", bg:"#f5f3ff"},
+  {key:"missing",     label:"Missing / Lost", color:"#b91c1c", bg:"#fef2f2"},
 ];
 
 /* ── ReturnedStockList: an excel-style, all-fields-visible table pulling
    from every return that's actually come back (Received/Exchanged/
    Refunded/Return-Exchange) — item, refund amount + date, customer,
    current stock status, and remarks, each editable inline. ──────────── */
-const ReturnedStockList = ({ returns, setReturns, search, sales }) => {
+const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, user, requests = [], reloadRequests = null, onOpenStockSheet = null }) => {
   const fmtDate=d=>{if(!d)return"—";try{const dt=new Date(d);return `${String(dt.getDate()).padStart(2,"0")}/${String(dt.getMonth()+1).padStart(2,"0")}/${String(dt.getFullYear()).slice(-2)}`;}catch{return d;}};
   const getSaleDate = (ret) => {
     if (!ret.saleId) return "";
@@ -2913,7 +2915,51 @@ const ReturnedStockList = ({ returns, setReturns, search, sales }) => {
   const filtered = search.trim()
     ? relevant.filter(r => `${r.customer} ${r.item} ${r.id}`.toLowerCase().includes(search.trim().toLowerCase()))
     : relevant;
-  const sorted = [...filtered].sort((a,b) => (b.receivedDate||b.refundDate||b.exchangeDate||"").localeCompare(a.receivedDate||a.refundDate||a.exchangeDate||""));
+  // Items still in the office always come first (the ones staff must explain at the very top of them), newest received first inside each group;
+  // everything that has left the office (handed over / resold / missing) follows, also newest received first.
+  const isAdminUser = user?.role==="admin"||user?.role==="superadmin";
+  const whoUser = user?.fullName||user?.name||"";
+  const pendingReqs = (requests||[]).filter(x=>x.status==="PENDING");
+  const pendingByReturn = {}; pendingReqs.forEach(x=>{ pendingByReturn[x.returnId]=x; });
+  const inOffice = r => (r.stockStatus||"in_office")==="in_office";
+  const dateKey = r => String(r.receivedDate||r.refundDate||r.exchangeDate||"");
+  const sorted = [...filtered].sort((a,b) => {
+    const ia=inOffice(a)?0:1, ib=inOffice(b)?0:1; if(ia!==ib) return ia-ib;
+    const pa=pendingByReturn[a.id]?0:1, pb=pendingByReturn[b.id]?0:1; if(pa!==pb) return pa-pb;
+    return dateKey(b).localeCompare(dateKey(a));
+  });
+  const inOfficeCount = sorted.filter(inOffice).length;
+  const daysSince = d => { if(!d) return null; const t=new Date(d).getTime(); return isNaN(t)?null:Math.max(0,Math.floor((Date.now()-t)/86400000)); };
+  const [checkOpen,setCheckOpen]=React.useState(false);
+  const [explainReq,setExplainReq]=React.useState(null);
+  const askStaff = async (list) => {
+    const res = await dbAddReturnStockRequests(shopId, list.map(r=>({returnId:r.id,itemName:r.item,customer:r.customer})), whoUser);
+    if (res && res.error) { showAlert("Couldn't save: "+res.error); return false; }
+    if (reloadRequests) await reloadRequests();
+    return true;
+  };
+  const explainSave = async (f) => {
+    const ret = (returns||[]).find(r=>r.id===explainReq.returnId);
+    const res = await dbExplainReturnStockRequest(explainReq.id, f);
+    if (res && res.error) { showAlert("Couldn't save: "+res.error); return; }
+    if (ret) {
+      const label = f.outcome==="resold" ? "Resold" : f.outcome==="handed" ? "Handed over" : "Lost / not found";
+      const line = "Not found in stock check — "+label+(f.who?": "+f.who:"")+" ("+f.happenedOn+", explained by "+f.by+")"+(f.explanation?" — "+f.explanation:"");
+      const upd = { ...ret, staffNotes:[ret.staffNotes,line].filter(Boolean).join(" | "),
+        stockStatus: f.outcome==="resold" ? "resold" : f.outcome==="handed" ? "handed_over" : "missing",
+        ...(f.outcome==="resold" ? { resoldTo:f.who, resoldDate:f.happenedOn } : {}) };
+      setReturns(prev => prev.map(r => r.id===ret.id ? upd : r));
+      await dbSaveReturn(upd);
+    }
+    setExplainReq(null);
+    if (reloadRequests) await reloadRequests();
+  };
+  const explainFound = async () => {
+    const res = await dbCancelReturnStockRequest(explainReq.id);
+    if (res && res.error) { showAlert("Couldn't save: "+res.error); return; }
+    setExplainReq(null);
+    if (reloadRequests) await reloadRequests();
+  };
 
   const saveField = async (ret, field, value) => {
     const updated = { ...ret, [field]: value };
@@ -2927,6 +2973,7 @@ const ReturnedStockList = ({ returns, setReturns, search, sales }) => {
     const w = window.open("", "_blank");
     const rows = sorted.map(r => `
       <tr>
+        <td>${r.receivedDate?fmtDate(r.receivedDate):"—"}</td>
         <td>${r.refundDate?fmtDate(r.refundDate):"—"}</td>
         <td>${r.refundAmount?Number(r.refundAmount).toLocaleString("en-IN",{style:"currency",currency:"INR"}):"—"}</td>
         <td>${(r.customer||"—").toUpperCase()}</td>
@@ -2945,7 +2992,7 @@ const ReturnedStockList = ({ returns, setReturns, search, sales }) => {
       </style></head><body>
       <h1>📦 Returned Items Stock List</h1>
       <p>Generated ${new Date().toLocaleString("en-GB")} · ${sorted.length} item${sorted.length!==1?"s":""}</p>
-      <table><thead><tr><th>Refunded Date</th><th>Refunded Amount</th><th>Customer</th><th>Item</th><th>Sale Date</th><th>Stock Status</th><th>Resold To</th><th>Remarks</th></tr></thead><tbody>${rows}</tbody></table>
+      <table><thead><tr><th>Received Date</th><th>Refunded Date</th><th>Refunded Amount</th><th>Customer</th><th>Item</th><th>Sale Date</th><th>Stock Status</th><th>Resold To</th><th>Remarks</th></tr></thead><tbody>${rows}</tbody></table>
       </body></html>`);
     w.document.close();
     setTimeout(()=>w.print(), 300);
@@ -2958,29 +3005,67 @@ const ReturnedStockList = ({ returns, setReturns, search, sales }) => {
     <div>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
         <div style={{fontSize:12,color:"#64748b"}}>{sorted.length} returned item{sorted.length!==1?"s":""} · Total refunded: <strong style={{color:"#0f172a"}}>₹{totalRefunded.toLocaleString("en-IN")}</strong></div>
-        <button onClick={handlePrint}
-          style={{padding:"7px 14px",borderRadius:9,border:"none",background:"#1e293b",color:"white",fontWeight:700,fontSize:12,cursor:"pointer",fontFamily:"inherit"}}>
-          🖨️ Print / Export
-        </button>
+        <div style={{display:"flex",gap:8,flexWrap:"wrap",justifyContent:"flex-end"}}>
+          {isAdminUser && (
+            <button onClick={()=>setCheckOpen(true)} title="Physically check the returned items in the office and ask staff to explain any that are missing"
+              style={{padding:"7px 14px",borderRadius:9,border:"1px solid #fecaca",background:"#fff5f5",color:"#b91c1c",fontWeight:800,fontSize:12,cursor:"pointer",fontFamily:"inherit"}}>
+              🔍 Check returned stock
+            </button>
+          )}
+          <button onClick={handlePrint}
+            style={{padding:"7px 14px",borderRadius:9,border:"none",background:"#1e293b",color:"white",fontWeight:700,fontSize:12,cursor:"pointer",fontFamily:"inherit"}}>
+            🖨️ Print / Export
+          </button>
+        </div>
       </div>
+      {pendingReqs.length>0 && (
+        <div style={{padding:"12px 14px",marginBottom:12,borderRadius:12,background:"#fef2f2",border:"1px solid #fecaca"}}>
+          <div style={{fontSize:13,fontWeight:800,color:"#991b1b"}}>⚠ {pendingReqs.length} returned item{pendingReqs.length!==1?"s":""} not found in the stock check — waiting for an explanation</div>
+          <div style={{fontSize:11.5,color:"#7f1d1d",margin:"3px 0 8px"}}>Please say what happened to each one — resold, handed over, or lost. Its Stock Status is then updated.</div>
+          <div style={{display:"flex",flexDirection:"column",gap:6}}>
+            {pendingReqs.map(x=>(
+              <div key={x.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,flexWrap:"wrap",background:"white",border:"1px solid #fecaca",borderRadius:10,padding:"7px 10px"}}>
+                <span style={{fontSize:12.5,fontWeight:700,color:"#0f172a"}}>
+                  <span style={{textTransform:"uppercase"}}>{x.itemName||"Item"}</span>
+                  <span style={{color:"#94a3b8",fontWeight:600}}> · {x.customer||"—"}{x.askedBy?" · asked by "+x.askedBy:""}</span>
+                </span>
+                <button onClick={()=>setExplainReq(x)} style={{padding:"5px 12px",borderRadius:8,border:"none",background:"#b91c1c",color:"white",fontWeight:800,fontSize:12,cursor:"pointer",fontFamily:"inherit"}}>Explain</button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       <div style={{overflowX:"auto",border:"1px solid #e2e8f0",borderRadius:12,background:"white"}}>
         <table style={{width:"100%",borderCollapse:"collapse",minWidth:900}}>
           <thead>
             <tr style={{background:"#f8fafc"}}>
-              {["Refunded Date","Refunded Amount","Customer","Item","Sale Date","Stock Status","Resold To","Remarks"].map(h=>(
+              {["Received Date","Refunded Date","Refunded Amount","Customer","Item","Sale Date","Stock Status","Resold To","Remarks"].map(h=>(
                 <th key={h} style={{padding:"9px 10px",fontSize:10.5,fontWeight:800,color:"#64748b",textAlign:"left",textTransform:"uppercase",letterSpacing:"0.04em",borderBottom:"1px solid #e2e8f0",whiteSpace:"nowrap"}}>{h}</th>
               ))}
             </tr>
           </thead>
           <tbody>
             {sorted.length===0 && (
-              <tr><td colSpan={8} style={{padding:"40px 20px",textAlign:"center",color:"#94a3b8",fontSize:13}}>Nothing here yet — items appear once a return is Received, Exchanged, Refunded, or Refund/Exchange.</td></tr>
+              <tr><td colSpan={9} style={{padding:"40px 20px",textAlign:"center",color:"#94a3b8",fontSize:13}}>Nothing here yet — items appear once a return is Received, Exchanged, Refunded, or Refund/Exchange.</td></tr>
             )}
-            {sorted.map(r => {
+            {sorted.map((r,idx) => {
               const st = STOCK_STATUS_OPTIONS.find(s=>s.key===r.stockStatus) || STOCK_STATUS_OPTIONS[0];
               const saleDate = getSaleDate(r);
+              const pend = pendingByReturn[r.id];
+              const age = inOffice(r) ? daysSince(r.receivedDate) : null;
+              const firstOfGroup = idx===0 || inOffice(sorted[idx-1])!==inOffice(r);
               return (
-                <tr key={r.id}>
+                <React.Fragment key={r.id}>
+                {firstOfGroup && (
+                  <tr><td colSpan={9} style={{padding:"7px 10px",fontSize:10.5,fontWeight:800,letterSpacing:"0.06em",textTransform:"uppercase",background:inOffice(r)?"#f0fdf4":"#f8fafc",color:inOffice(r)?"#166534":"#64748b",borderTop:idx?"1px solid #e2e8f0":"none",borderBottom:"1px solid #e2e8f0"}}>
+                    {inOffice(r) ? "📦 In stock — in the office ("+inOfficeCount+")" : "↗ No longer in the office ("+(sorted.length-inOfficeCount)+")"}
+                  </td></tr>
+                )}
+                <tr style={pend?{background:"#fef2f2"}:undefined}>
+                  <td style={{...cellStyle,whiteSpace:"nowrap"}}>
+                    {r.receivedDate?fmtDate(r.receivedDate):"—"}
+                    {age!==null && <div style={{fontSize:10,color:age>60?"#b45309":"#94a3b8",fontWeight:600}}>{age===0?"today":age+" day"+(age!==1?"s":"")+" in office"}</div>}
+                  </td>
                   <td style={cellStyle}>{r.refundDate?fmtDate(r.refundDate):"—"}</td>
                   <td style={cellStyle}>
                     <input type="number" defaultValue={r.refundAmount||""} placeholder="0"
@@ -2995,6 +3080,15 @@ const ReturnedStockList = ({ returns, setReturns, search, sales }) => {
                       style={{...inputStyle,fontWeight:700,color:st.color,background:st.bg,border:"1px solid "+st.color+"33"}}>
                       {STOCK_STATUS_OPTIONS.map(s=>(<option key={s.key} value={s.key}>{s.label}</option>))}
                     </select>
+                    {pend && (
+                      <button onClick={()=>setExplainReq(pend)} title="This item was not found in a stock check — explain what happened"
+                        style={{marginTop:4,padding:"3px 9px",borderRadius:999,border:"1px solid #fecaca",background:"#fee2e2",color:"#b91c1c",fontWeight:800,fontSize:10.5,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>⚠ Not found · Explain</button>
+                    )}
+                    {!pend && isAdminUser && inOffice(r) && (
+                      <button onClick={async()=>{ if(await showConfirm("Ask staff to explain this item?\n\n"+(r.item||"Item")+" — "+(r.customer||"")+"\n\nUse this when it is not in the office although the system says it is.")) await askStaff([r]); }}
+                        title="Not in the office? Ask staff to explain"
+                        style={{marginTop:4,padding:"2px 8px",borderRadius:999,border:"1px dashed #cbd5e1",background:"transparent",color:"#94a3b8",fontWeight:700,fontSize:10,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>🚩 Not found?</button>
+                    )}
                   </td>
                   <td style={cellStyle}>
                     {r.stockStatus==="resold" ? (
@@ -3016,11 +3110,20 @@ const ReturnedStockList = ({ returns, setReturns, search, sales }) => {
                       style={{...inputStyle,minWidth:160}} onFocus={e=>e.target.style.border="1px solid #e2e8f0"}/>
                   </td>
                 </tr>
+                </React.Fragment>
               );
             })}
           </tbody>
         </table>
       </div>
+      {checkOpen && (
+        <ReturnCheckModal rows={relevant.filter(inOffice)} askedIds={pendingReqs.map(x=>x.returnId)} onClose={()=>setCheckOpen(false)}
+          onSubmit={async(list)=>{ if(await askStaff(list)) { setCheckOpen(false); showAlert(list.length+" item"+(list.length!==1?"s":"")+" sent to staff to explain. They will see it here, on the Stock page and from Rosie."); } }} />
+      )}
+      {explainReq && (
+        <ExplainMissingReturnModal request={explainReq} ret={(returns||[]).find(r=>r.id===explainReq.returnId)} who={whoUser} isAdmin={isAdminUser}
+          onClose={()=>setExplainReq(null)} onSave={explainSave} onFound={isAdminUser?explainFound:null} />
+      )}
     </div>
   );
 };
@@ -12868,6 +12971,10 @@ const InventoryPage = ({ shopId, shop, user, sales, returns=[], setReturns, onEd
   const [explainFor, setExplainFor] = React.useState(null); // shortage being explained by staff
   const [editMove, setEditMove] = React.useState(null);     // stock entry being edited
   const [saleView, setSaleView] = React.useState(null);     // stock entry whose sale is open in the side card
+  const [retReqs, setRetReqs] = React.useState(null);       // returned items not found in a stock check that staff must explain (null = table not set up yet)
+  const loadRetReqs = React.useCallback(() => dbLoadReturnStockRequests(shopId).then(r => setRetReqs(r)), [shopId]);
+  React.useEffect(() => { loadRetReqs(); }, [loadRetReqs]);
+  const pendingRetReqs = (retReqs || []).filter(x => x.status === "PENDING");
   const who = user?.fullName || user?.name || "";           // saved with every stock change / check
 
   // Admin quick correction: type the actual quantity straight into the sheet,
@@ -13184,7 +13291,7 @@ const InventoryPage = ({ shopId, shop, user, sales, returns=[], setReturns, onEd
       </button>
       <button onClick={()=>setStockSection("returned")}
         className="stk-b3d" style={stkTab(stockSection==="returned", shop.accent)}>
-        ↩️ Returned Stock
+        ↩️ Returned Stock{pendingRetReqs.length>0 && <span style={{marginLeft:6,background:"#dc2626",color:"white",borderRadius:999,fontSize:10.5,fontWeight:800,padding:"1px 7px"}}>{pendingRetReqs.length}</span>}
       </button>
     </div>
   );
@@ -13203,7 +13310,7 @@ const InventoryPage = ({ shopId, shop, user, sales, returns=[], setReturns, onEd
             placeholder="Search item or customer…"
             style={{padding:"8px 14px",borderRadius:10,border:"1px solid #e2e8f0",fontSize:13,fontFamily:"inherit",outline:"none",width:220}}/>
         </div>
-        <ReturnedStockList returns={returns} setReturns={setReturns} search={returnedStockSearch} sales={sales||[]} />
+        <ReturnedStockList returns={returns} setReturns={setReturns} search={returnedStockSearch} sales={sales||[]} shopId={shopId} user={user} requests={retReqs||[]} reloadRequests={loadRetReqs} />
       </div>
     );
   }
@@ -13396,6 +13503,15 @@ const InventoryPage = ({ shopId, shop, user, sales, returns=[], setReturns, onEd
       </div>
 
       {shortBanner}
+      {pendingRetReqs.length > 0 && (
+        <div style={{ ...stkCard("#fef2f2", "#fecaca"), padding: "12px 14px", marginBottom: 16, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 800, color: "#991b1b" }}>↩️ {pendingRetReqs.length} returned item{pendingRetReqs.length !== 1 ? "s" : ""} not found in a stock check</div>
+            <div style={{ fontSize: 11.5, color: "#7f1d1d", marginTop: 2 }}>Staff need to explain where {pendingRetReqs.length !== 1 ? "they" : "it"} went — open Returned Stock.</div>
+          </div>
+          <button onClick={() => setStockSection("returned")} style={{ padding: "6px 14px", borderRadius: 8, border: "none", background: "#b91c1c", color: "white", fontWeight: 800, fontSize: 12, cursor: "pointer", fontFamily: "inherit" }}>Open Returned Stock</button>
+        </div>
+      )}
       {checkPanel}
 
       {/* ── View toggle: Excel-style stock sheet vs. day-by-day movement log ── */}
@@ -17295,7 +17411,10 @@ const PetWidget = ({ sales, onOpenSales, shopAccent, enabled, myTasks=[], onMark
   React.useEffect(() => {
     if (shopId !== "ros-india" || !enabled) return undefined;
     let alive = true;
-    const pull = () => dbLoadStockShortages(shopId).then(rows => { if (alive && rows) setStockShorts(rows.filter(x => x.status === "PENDING" && (x.shortQty - x.explainedQty) > 0).length); });
+    const pull = () => Promise.all([dbLoadStockShortages(shopId), dbLoadReturnStockRequests(shopId)]).then(([rows, reqs]) => {
+      if (!alive) return;
+      setStockShorts((rows ? rows.filter(x => x.status === "PENDING" && (x.shortQty - x.explainedQty) > 0).length : 0) + (reqs ? reqs.filter(x => x.status === "PENDING").length : 0));
+    });
     pull();
     const t = setInterval(pull, 180000);
     return () => { alive = false; clearInterval(t); };
@@ -17415,8 +17534,8 @@ const PetWidget = ({ sales, onOpenSales, shopAccent, enabled, myTasks=[], onMark
           )}
           {stockShorts>0 && (
             <div style={{marginBottom:12,padding:"9px 11px",background:"#fef2f2",border:"1px solid #fecaca",borderRadius:10}}>
-              <div style={{fontWeight:800,fontSize:13,color:"#991b1b"}}>📦 {stockShorts} stock count difference{stockShorts!==1?"s":""} to explain</div>
-              <div style={{fontSize:11.5,color:"#b91c1c",lineHeight:1.4,margin:"3px 0 6px"}}>Some items did not match the physical count — please say where they went, or how the extra ones came.</div>
+              <div style={{fontWeight:800,fontSize:13,color:"#991b1b"}}>📦 {stockShorts} stock difference{stockShorts!==1?"s":""} to explain</div>
+              <div style={{fontSize:11.5,color:"#b91c1c",lineHeight:1.4,margin:"3px 0 6px"}}>Some items did not match the physical count (fresh or returned stock) — please say where they went, or how the extra ones came.</div>
               <button onClick={()=>{setOpen(false); if(onOpenStock) onOpenStock();}}
                 style={{fontSize:11.5,fontWeight:800,padding:"5px 12px",borderRadius:8,border:"none",background:"#dc2626",color:"white",cursor:"pointer",fontFamily:"inherit"}}>Open Stock →</button>
             </div>

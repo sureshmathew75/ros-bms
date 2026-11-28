@@ -1,0 +1,144 @@
+import React from "react";
+
+/* Returned Stock — physical check + explanation.
+   ReturnCheckModal: the admin ticks the returned items he could NOT find in the office → staff are asked to explain each one.
+   ExplainMissingReturnModal: staff say what happened to it (resold / handed over / lost) — the return's Stock Status is then updated. */
+
+const inp = { width: "100%", padding: "9px 12px", borderRadius: 9, border: "1.5px solid #e2e8f0", fontSize: 13, fontFamily: "inherit", outline: "none", boxSizing: "border-box" };
+const lbl = { display: "block", fontSize: 11, fontWeight: 700, color: "#374151", marginBottom: 4, textTransform: "uppercase", letterSpacing: "0.05em" };
+const shade = { position: "fixed", inset: 0, zIndex: 320, background: "rgba(15,23,42,0.55)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 };
+const dayText = (raw) => {
+  if (!raw) return "";
+  try { return new Date(raw).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }); } catch { return String(raw); }
+};
+
+export function ReturnCheckModal({ rows, askedIds = [], onClose, onSubmit }) {
+  const [missing, setMissing] = React.useState({});
+  const [q, setQ] = React.useState("");
+  const [saving, setSaving] = React.useState(false);
+  const shown = rows.filter(r => !q.trim() || `${r.customer} ${r.item}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const picked = rows.filter(r => missing[r.id]);
+  const submit = async () => {
+    if (!picked.length || saving) return;
+    setSaving(true);
+    await onSubmit(picked);
+    setSaving(false);
+  };
+  return (
+    <div style={shade}>
+      <div style={{ background: "white", borderRadius: 16, width: "100%", maxWidth: 560, maxHeight: "90vh", display: "flex", flexDirection: "column", overflow: "hidden", boxShadow: "0 24px 60px rgba(0,0,0,0.35)" }}>
+        <div style={{ padding: "16px 20px 10px" }}>
+          <div style={{ display: "flex", alignItems: "center" }}>
+            <div style={{ fontSize: 15, fontWeight: 800, color: "#0f172a", flex: 1 }}>🔍 Check returned stock</div>
+            <button onClick={onClose} style={{ border: "none", background: "transparent", fontSize: 18, cursor: "pointer", color: "#94a3b8" }}>✕</button>
+          </div>
+          <div style={{ fontSize: 12, color: "#64748b", lineHeight: 1.45, margin: "4px 0 10px" }}>
+            These are the {rows.length} returned item{rows.length !== 1 ? "s" : ""} the system says are <b>in the office</b>. Look for each one on the shelf and <b>tick the ones you could not find</b>. Staff will then be asked to explain where each went.
+          </div>
+          <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search customer or item…" style={inp} />
+        </div>
+        <div style={{ flex: 1, overflowY: "auto", padding: "0 20px" }}>
+          {shown.length === 0 && <div style={{ padding: 24, textAlign: "center", color: "#94a3b8", fontSize: 13 }}>Nothing to check.</div>}
+          {shown.map(r => {
+            const asked = askedIds.includes(r.id);
+            const on = !!missing[r.id];
+            return (
+              <label key={r.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 10px", marginBottom: 6, borderRadius: 10, cursor: asked ? "default" : "pointer",
+                border: "1.5px solid " + (on ? "#fca5a5" : "#e5eaf1"), background: on ? "#fef2f2" : asked ? "#f8fafc" : "white", opacity: asked ? 0.6 : 1 }}>
+                <input type="checkbox" disabled={asked} checked={on} onChange={e => setMissing(m => ({ ...m, [r.id]: e.target.checked }))} style={{ width: 18, height: 18, accentColor: "#dc2626", flexShrink: 0 }} />
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 800, color: "#0f172a", textTransform: "uppercase" }}>{r.item || "—"}</div>
+                  <div style={{ fontSize: 11, color: "#64748b" }}>
+                    <span style={{ textTransform: "uppercase" }}>{r.customer || "—"}</span>{r.receivedDate ? " · received " + dayText(r.receivedDate) : ""}
+                  </div>
+                </div>
+                {asked ? <span style={{ fontSize: 10.5, fontWeight: 800, color: "#b91c1c" }}>already asked</span> : on ? <span style={{ fontSize: 11, fontWeight: 800, color: "#b91c1c" }}>Not found</span> : <span style={{ fontSize: 11, color: "#94a3b8" }}>Here</span>}
+              </label>
+            );
+          })}
+        </div>
+        <div style={{ display: "flex", gap: 10, padding: "12px 20px 16px", borderTop: "1px solid #f1f5f9" }}>
+          <button onClick={onClose} style={{ flex: 1, padding: "10px 0", borderRadius: 9, border: "1px solid #e2e8f0", background: "white", color: "#374151", fontWeight: 700, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>
+            {picked.length ? "Cancel" : "Close — all found"}
+          </button>
+          <button onClick={submit} disabled={!picked.length || saving}
+            style={{ flex: 1.6, padding: "10px 0", borderRadius: 9, border: "none", background: "#b91c1c", color: "white", fontWeight: 800, fontSize: 13, cursor: picked.length && !saving ? "pointer" : "default", opacity: picked.length && !saving ? 1 : 0.5, fontFamily: "inherit" }}>
+            {saving ? "Saving…" : "Ask staff to explain" + (picked.length ? " (" + picked.length + ")" : "")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const OUTCOMES = [
+  { id: "resold", label: "Resold to a customer", who: "Who bought it", needWho: true },
+  { id: "handed", label: "Handed over to someone", who: "Handed over to", needWho: true },
+  { id: "lost",   label: "Lost / damaged / cannot find", who: "Details (optional)", needWho: false },
+];
+
+export function ExplainMissingReturnModal({ request, ret, who = "", isAdmin = false, onClose, onSave, onFound }) {
+  const today = new Date().toISOString().slice(0, 10);
+  const [outcome, setOutcome] = React.useState("resold");
+  const [name, setName] = React.useState("");
+  const [date, setDate] = React.useState(today);
+  const [staff, setStaff] = React.useState(who);
+  const [note, setNote] = React.useState("");
+  const [saving, setSaving] = React.useState(false);
+  const O = OUTCOMES.find(o => o.id === outcome) || OUTCOMES[0];
+  const canSave = date && date <= today && staff.trim() && (!O.needWho || name.trim()) && (outcome !== "lost" || name.trim() || note.trim());
+  const save = async () => {
+    if (!canSave || saving) return;
+    setSaving(true);
+    await onSave({ outcome, who: name.trim(), happenedOn: date, explanation: note.trim(), by: staff.trim() });
+    setSaving(false);
+  };
+  return (
+    <div style={shade}>
+      <div style={{ background: "white", borderRadius: 16, padding: 22, maxWidth: 400, width: "94%", maxHeight: "92vh", overflowY: "auto", boxShadow: "0 24px 60px rgba(0,0,0,0.35)" }}>
+        <div style={{ fontSize: 14, fontWeight: 800, color: "#0f172a", marginBottom: 6 }}>⚠ Returned item not found</div>
+        <div style={{ padding: "9px 12px", borderRadius: 10, background: "#fef2f2", border: "1px solid #fecaca", fontSize: 12, color: "#7f1d1d", lineHeight: 1.5, marginBottom: 14 }}>
+          <b style={{ textTransform: "uppercase" }}>{request.itemName || (ret && ret.item) || "Item"}</b> — returned by <span style={{ textTransform: "uppercase" }}>{request.customer || (ret && ret.customer) || "—"}</span>
+          {ret && ret.receivedDate ? <> (received {dayText(ret.receivedDate)})</> : null}.<br />
+          The system says it is in the office, but it was not found{request.askedBy ? " when " + request.askedBy + " checked" : " in the stock check"}{request.askedAt ? " on " + dayText(request.askedAt) : ""}. Please tell us what happened to it.
+        </div>
+        <div style={{ marginBottom: 12 }}>
+          <label style={lbl}>What happened</label>
+          <select value={outcome} onChange={e => setOutcome(e.target.value)} style={inp}>
+            {OUTCOMES.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+          </select>
+        </div>
+        <div style={{ display: "flex", gap: 10, marginBottom: 12 }}>
+          <div style={{ flex: 1.3 }}>
+            <label style={lbl}>{O.who}</label>
+            <input value={name} onChange={e => setName(e.target.value)} placeholder={O.needWho ? "Name" : ""} style={inp} />
+          </div>
+          <div style={{ flex: 1 }}>
+            <label style={lbl}>Date</label>
+            <input type="date" max={today} value={date} onChange={e => setDate(e.target.value)} style={inp} />
+          </div>
+        </div>
+        <div style={{ marginBottom: 12 }}>
+          <label style={lbl}>Your name</label>
+          <input value={staff} onChange={e => setStaff(e.target.value)} placeholder="Staff name" style={inp} />
+        </div>
+        <div style={{ marginBottom: 16 }}>
+          <label style={lbl}>Note{outcome === "lost" ? " (say what you know)" : " (optional)"}</label>
+          <input value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. Sold at the counter, forgot to update" style={inp} />
+        </div>
+        <div style={{ display: "flex", gap: 10 }}>
+          <button onClick={onClose} style={{ flex: 1, padding: "10px 0", borderRadius: 9, border: "1px solid #e2e8f0", background: "white", color: "#374151", fontWeight: 700, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>Later</button>
+          <button onClick={save} disabled={!canSave || saving}
+            style={{ flex: 1.4, padding: "10px 0", borderRadius: 9, border: "none", background: "#b91c1c", color: "white", fontWeight: 700, fontSize: 13, cursor: canSave && !saving ? "pointer" : "default", opacity: canSave && !saving ? 1 : 0.55, fontFamily: "inherit" }}>
+            {saving ? "Saving…" : "Save explanation"}
+          </button>
+        </div>
+        {onFound && (
+          <button onClick={onFound} style={{ marginTop: 10, width: "100%", padding: "7px 0", borderRadius: 9, border: "1px dashed #cbd5e1", background: "transparent", color: "#64748b", fontWeight: 700, fontSize: 11.5, cursor: "pointer", fontFamily: "inherit" }}>
+            {isAdmin ? "It was found in the office — cancel this request" : "I found it in the office — close this request"}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -2592,3 +2592,39 @@ export const dbResetDespatchSection = async (shopId, key) => {
   if (error) { console.error('Reset despatch section error:', error); return { error: error.message }; }
   return { ok: true };
 };
+
+/* ── Returned stock that an admin could not find in a physical check, and staff must explain (table: return_stock_requests.sql).
+   dbLoadReturnStockRequests returns null if the table has not been created yet. ── */
+const retReqRow = (r) => ({
+  id: r.id, returnId: r.return_id, itemName: r.item_name || '', customer: r.customer || '', status: r.status || 'PENDING',
+  askedBy: r.asked_by || '', askedAt: r.asked_at || '', outcome: r.outcome || '', who: r.who || '', happenedOn: r.happened_on || '',
+  explanation: r.explanation || '', explainedBy: r.explained_by || '', explainedAt: r.explained_at || '',
+});
+export const dbLoadReturnStockRequests = async (shopId) => {
+  if (!sb) return null;
+  const { data, error } = await sb.from('return_stock_requests').select('*').eq('shop_id', shopId).order('asked_at', { ascending: false }).limit(1000);
+  if (error) { console.warn('Load return stock requests error (run return_stock_requests.sql?):', error.message); return null; }
+  return (data || []).map(retReqRow);
+};
+export const dbAddReturnStockRequests = async (shopId, list = [], by = '') => {
+  if (!sb) return { error: 'No Supabase client' };
+  if (!list.length) return { ok: true };
+  const stamp = Date.now().toString().slice(-8);
+  const rows = list.map((x, i) => ({ id: `RSR-${stamp}-${i}-${Math.floor(Math.random() * 1000)}`, shop_id: shopId, return_id: x.returnId, item_name: x.itemName || '', customer: x.customer || '', status: 'PENDING', asked_by: by || '' }));
+  const { error } = await sb.from('return_stock_requests').insert(rows);
+  if (error) { console.error('Add return stock requests error:', error); return { error: error.message + ' (run return_stock_requests.sql in Supabase once)' }; }
+  return { ok: true };
+};
+export const dbCancelReturnStockRequest = async (id) => {
+  if (!sb) return { error: 'No Supabase client' };
+  const { error } = await sb.from('return_stock_requests').update({ status: 'CANCELLED', closed_at: new Date().toISOString() }).eq('id', id);
+  if (error) { console.error('Cancel return stock request error:', error); return { error: error.message }; }
+  return { ok: true };
+};
+export const dbExplainReturnStockRequest = async (id, { outcome = '', who = '', happenedOn = '', explanation = '', by = '' } = {}) => {
+  if (!sb) return { error: 'No Supabase client' };
+  const now = new Date().toISOString();
+  const { error } = await sb.from('return_stock_requests').update({ status: 'EXPLAINED', outcome, who, happened_on: happenedOn, explanation, explained_by: by, explained_at: now, closed_at: now }).eq('id', id);
+  if (error) { console.error('Explain return stock request error:', error); return { error: error.message }; }
+  return { ok: true };
+};
