@@ -16,6 +16,7 @@ import EditStockEntryModal from "./components/EditStockEntryModal";
 import SaleQuickView from "./components/SaleQuickView";
 import { ReturnCheckModal, ExplainMissingReturnModal, VerifyStockModal } from "./components/ReturnedStockModals";
 import { setDespatchOverrides } from "./despatchMessage";
+import { returnStockRows, applyRowChange, inOfficeRows } from "./returnStock";
 import ReturnBrief from "./components/ReturnBrief";
 import Rosie, { rosieOutfitFor, OUTFITS, OUTFIT_LABELS } from "./components/Rosie";
 import ROSIE_HELLO_IMG from "./rosie-hello.png";       // exact 3D picture of Rosie, used in her panel
@@ -2939,11 +2940,10 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
     const sale = (sales||[]).find(s => s.id===ret.saleId);
     return sale?.date || "";
   };
-  const relevant = (returns||[]).filter(r =>
-    ["RETURN_RECEIVED","EXCHANGED","REFUNDED","EXCHANGE_REFUND"].includes(r.status)
-  );
+  // One row per returned ITEM: a return with 2+ items becomes 2+ rows, each with its own stock status / buyer / verified date (see returnStock.js)
+  const relevant = returnStockRows(returns);
   const filtered = search.trim()
-    ? relevant.filter(r => `${r.customer} ${r.item} ${r.id}`.toLowerCase().includes(search.trim().toLowerCase()))
+    ? relevant.filter(r => `${r.customer} ${r.item} ${r._ret.id}`.toLowerCase().includes(search.trim().toLowerCase()))
     : relevant;
   // Items still in the office always come first (the ones staff must explain at the very top of them), newest received first inside each group;
   // everything that has left the office (handed over / resold / missing) follows, also newest received first.
@@ -2951,12 +2951,14 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
   const whoUser = user?.fullName||user?.name||"";
   const pendingReqs = (requests||[]).filter(x=>x.status==="PENDING");
   const pendingByReturn = {}; pendingReqs.forEach(x=>{ pendingByReturn[x.returnId]=x; });
+  // a request raised before a return was split into item rows belongs to its first item
+  const reqFor = r => pendingByReturn[r.id] || (r._multi && r._idx===0 ? pendingByReturn[r._ret.id] : null) || null;
   const inOffice = r => (r.stockStatus||"in_office")==="in_office";
   const dateKey = r => String(r.receivedDate||r.refundDate||r.exchangeDate||"");
   const sorted = [...filtered].sort((a,b) => {
     const ia=inOffice(a)?0:1, ib=inOffice(b)?0:1; if(ia!==ib) return ia-ib;
-    const pa=pendingByReturn[a.id]?0:1, pb=pendingByReturn[b.id]?0:1; if(pa!==pb) return pa-pb;
-    return dateKey(b).localeCompare(dateKey(a));
+    const pa=reqFor(a)?0:1, pb=reqFor(b)?0:1; if(pa!==pb) return pa-pb;
+    return dateKey(b).localeCompare(dateKey(a)) || String(a._ret.id).localeCompare(String(b._ret.id)) || a._idx-b._idx;
   });
   const inOfficeCount = sorted.filter(inOffice).length;
   const daysSince = d => { if(!d) return null; const t=new Date(d).getTime(); return isNaN(t)?null:Math.max(0,Math.floor((Date.now()-t)/86400000)); };
@@ -2966,31 +2968,45 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
   const VERIFY_STALE_DAYS = 30;
   const verifyStock = async (list, date) => {
     if (!list.length) return true;
-    const res = await dbVerifyReturnsStock(list.map(r=>r.id), date, whoUser);
-    if (res && res.error) { showAlert("Couldn't save: "+res.error); return false; }
-    const ids = new Set(list.map(r=>r.id));
-    setReturns(prev => prev.map(r => ids.has(r.id) ? { ...r, stockVerifiedAt:date, stockVerifiedBy:whoUser } : r));
+    // single-item returns: the return's own verified columns; items of a several-item return: kept in that return's per-item lines
+    const singles = list.filter(r=>!r._multi), multis = list.filter(r=>r._multi);
+    if (singles.length) {
+      const res = await dbVerifyReturnsStock(singles.map(r=>r.id), date, whoUser);
+      if (res && res.error) { showAlert("Couldn't save: "+res.error); return false; }
+      const ids = new Set(singles.map(r=>r.id));
+      setReturns(prev => prev.map(r => ids.has(r.id) ? { ...r, stockVerifiedAt:date, stockVerifiedBy:whoUser } : r));
+    }
+    const byRet = {};
+    multis.forEach(row => { (byRet[row._ret.id] = byRet[row._ret.id] || []).push(row); });
+    for (const rows of Object.values(byRet)) {
+      // several items of the same return are applied one on top of the other, then saved once
+      let cur = (returns||[]).find(x=>x.id===rows[0]._ret.id) || rows[0]._ret;
+      rows.forEach(row => { cur = applyRowChange({ ...row, _ret:cur }, { stockVerifiedAt:date, stockVerifiedBy:whoUser }); });
+      const updated = cur;
+      setReturns(prev => prev.map(r => r.id===updated.id ? updated : r));
+      await persist(updated);
+    }
     return true;
   };
-  const pendingInOfficeCount = sorted.filter(r => inOffice(r) && pendingByReturn[r.id]).length;
-  const notVerifiedCount = sorted.filter(r => inOffice(r) && !pendingByReturn[r.id] && (!r.stockVerifiedAt || (daysSince(r.stockVerifiedAt)||0) > VERIFY_STALE_DAYS)).length;
+  const pendingInOfficeCount = sorted.filter(r => inOffice(r) && reqFor(r)).length;
+  const notVerifiedCount = sorted.filter(r => inOffice(r) && !reqFor(r) && (!r.stockVerifiedAt || (daysSince(r.stockVerifiedAt)||0) > VERIFY_STALE_DAYS)).length;
   const askStaff = async (list) => {
-    const res = await dbAddReturnStockRequests(shopId, list.map(r=>({returnId:r.id,itemName:r.item,customer:r.customer})), whoUser);
+    const res = await dbAddReturnStockRequests(shopId, list.map(r=>({returnId:r.id,itemName:r.item+(r._unit?" ("+r._unit+")":""),customer:r.customer})), whoUser);
     if (res && res.error) { showAlert("Couldn't save: "+res.error); return false; }
     if (reloadRequests) await reloadRequests();
     return true;
   };
   const explainSave = async (f) => {
-    const ret = (returns||[]).find(r=>r.id===explainReq.returnId);
+    const ret = relevant.find(r=>r.id===explainReq.returnId) || relevant.find(r=>r._ret.id===explainReq.returnId);   // the item row (a several-item return has one row per item)
     const res = await dbExplainReturnStockRequest(explainReq.id, f);
     if (res && res.error) { showAlert("Couldn't save: "+res.error); return; }
     if (ret) {
       const label = f.outcome==="resold" ? "Resold" : f.outcome==="handed" ? "Handed over" : "Lost / not found";
       const line = "Not found in stock check — "+label+(f.who?": "+f.who:"")+" ("+f.happenedOn+", explained by "+f.by+")"+(f.explanation?" — "+f.explanation:"");
-      const upd = { ...ret, staffNotes:[ret.staffNotes,line].filter(Boolean).join(" | "),
+      const upd = applyRowChange(ret, { staffNotes:[ret.staffNotes,line].filter(Boolean).join(" | "),
         stockStatus: f.outcome==="resold" ? "resold" : f.outcome==="handed" ? "handed_over" : "missing",
-        ...(f.outcome==="resold" ? { resoldTo:f.who, resoldDate:f.happenedOn, resoldSaleId:f.saleId||"" } : {}) };
-      setReturns(prev => prev.map(r => r.id===ret.id ? upd : r));
+        ...(f.outcome==="resold" ? { resoldTo:f.who, resoldDate:f.happenedOn, resoldSaleId:f.saleId||"" } : {}) });
+      setReturns(prev => prev.map(r => r.id===upd.id ? upd : r));
       await persist(upd);
     }
     setExplainReq(null);
@@ -3010,16 +3026,16 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
     if (!ok) showAlert("Couldn't save this change — please check your connection and try again.");
     else if (missing.length) showAlert("This was saved on screen, but your database is missing a column for: "+missing.join(", ")+".\n\nThe change will disappear after a refresh until you run returns_optional_columns.sql once in Supabase (SQL Editor).");
   };
-  const saveField = async (ret, field, value) => {
-    const updated = { ...ret, [field]: value };
-    setReturns(prev => prev.map(r => r.id===ret.id ? updated : r));
+  const saveField = async (row, field, value) => {
+    const updated = applyRowChange(row, { [field]: value });
+    setReturns(prev => prev.map(r => r.id===updated.id ? updated : r));
     await persist(updated);
   };
 
   // Several fields at once (used when a Resold item is linked to its sale: name + sale + date together)
-  const saveFields = async (ret, patch) => {
-    const updated = { ...ret, ...patch };
-    setReturns(prev => prev.map(r => r.id===ret.id ? updated : r));
+  const saveFields = async (row, patch) => {
+    const updated = applyRowChange(row, patch);
+    setReturns(prev => prev.map(r => r.id===updated.id ? updated : r));
     await persist(updated);
   };
   const [saleViewRet,setSaleViewRet]=React.useState(null);   // resold return whose sale is open in the side card
@@ -3034,7 +3050,7 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
         <td>${r.refundDate?fmtDate(r.refundDate):"—"}</td>
         <td>${r.refundAmount?Number(r.refundAmount).toLocaleString("en-IN",{style:"currency",currency:"INR"}):"—"}</td>
         <td>${(r.customer||"—").toUpperCase()}</td>
-        <td>${(r.item||"—").toUpperCase()}</td>
+        <td>${(r.item||"—").toUpperCase()}${r._unit?" ("+r._unit+")":""}${r._multi?" <span style=\"color:#94a3b8\">· item "+(r._idx+1)+" of "+r._count+"</span>":""}</td>
         <td>${getSaleDate(r)?fmtDate(getSaleDate(r)):"—"}</td>
         <td>${STOCK_STATUS_OPTIONS.find(s=>s.key===r.stockStatus)?.label||"In Office"}${(r.stockStatus||"in_office")==="in_office"?(r.stockVerifiedAt?"<br><span style=\"color:#166534\">✓ verified "+fmtDate(r.stockVerifiedAt)+"</span>":"<br><span style=\"color:#b45309\">not verified</span>"):""}</td>
         <td>${r.stockStatus==="resold" ? `${r.resoldTo||"—"}${r.resoldDate?" · "+fmtDate(r.resoldDate):""}` : "—"}</td>
@@ -3109,7 +3125,7 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
             {sorted.map((r,idx) => {
               const st = STOCK_STATUS_OPTIONS.find(s=>s.key===r.stockStatus) || STOCK_STATUS_OPTIONS[0];
               const saleDate = getSaleDate(r);
-              const pend = pendingByReturn[r.id];
+              const pend = reqFor(r);
               const age = inOffice(r) ? daysSince(r.receivedDate) : null;
               const firstOfGroup = idx===0 || inOffice(sorted[idx-1])!==inOffice(r);
               return (
@@ -3126,12 +3142,17 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
                   </td>
                   <td style={cellStyle}>{r.refundDate?fmtDate(r.refundDate):"—"}</td>
                   <td style={cellStyle}>
-                    <input type="number" defaultValue={r.refundAmount||""} placeholder="0"
-                      onBlur={e=>saveField(r,"refundAmount",Number(e.target.value)||0)}
-                      style={{...inputStyle,width:90}} onFocus={e=>e.target.style.border="1px solid #e2e8f0"}/>
+                    {r._first ? (
+                      <input type="number" defaultValue={r.refundAmount||""} placeholder="0"
+                        onBlur={e=>saveField(r,"refundAmount",Number(e.target.value)||0)}
+                        style={{...inputStyle,width:90}} onFocus={e=>e.target.style.border="1px solid #e2e8f0"}/>
+                    ) : <span title="One refund for the whole return — shown on its first item" style={{fontSize:12,color:"#cbd5e1"}}>↳ same return</span>}
                   </td>
                   <td style={{...cellStyle,textTransform:"uppercase"}}>{r.customer||"—"}</td>
-                  <td style={{...cellStyle,fontWeight:600,color:"#0f172a",maxWidth:160,textTransform:"uppercase"}}>{r.item||"—"}</td>
+                  <td style={{...cellStyle,fontWeight:600,color:"#0f172a",maxWidth:160,textTransform:"uppercase"}}>
+                    {r.item||"—"}{r._unit && <span style={{fontWeight:600,color:"#64748b",textTransform:"none"}}> ({r._unit})</span>}
+                    {r._multi && <div style={{marginTop:2}}><span title="This customer returned several items — each one has its own row" style={{fontSize:9.5,fontWeight:800,color:"#7c3aed",background:"#f5f3ff",border:"1px solid #ddd6fe",borderRadius:999,padding:"1px 7px",textTransform:"none",whiteSpace:"nowrap"}}>item {r._idx+1} of {r._count}</span></div>}
+                  </td>
                   <td style={cellStyle}>{saleDate?fmtDate(saleDate):"—"}</td>
                   <td style={cellStyle}>
                     <select value={r.stockStatus||"in_office"} onChange={e=>saveField(r,"stockStatus",e.target.value)}
@@ -3188,7 +3209,7 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
         </table>
       </div>
       {checkOpen && (
-        <ReturnCheckModal rows={relevant.filter(inOffice)} askedIds={pendingReqs.map(x=>x.returnId)} onClose={()=>setCheckOpen(false)}
+        <ReturnCheckModal rows={relevant.filter(inOffice)} askedIds={relevant.filter(r=>reqFor(r)).map(r=>r.id)} onClose={()=>setCheckOpen(false)}
           onSubmit={async(list,present,date)=>{
             const okV = await verifyStock(present, date);
             const okA = list.length ? await askStaff(list) : true;
@@ -3208,7 +3229,7 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
           onClose={()=>setSaleViewRet(null)} onEdit={onEditSale?(sale)=>onEditSale(sale):null} />
       )}
       {explainReq && (
-        <ExplainMissingReturnModal request={explainReq} ret={(returns||[]).find(r=>r.id===explainReq.returnId)} who={whoUser} isAdmin={isAdminUser} sales={sales||[]}
+        <ExplainMissingReturnModal request={explainReq} ret={relevant.find(r=>r.id===explainReq.returnId) || relevant.find(r=>r._ret.id===explainReq.returnId)} who={whoUser} isAdmin={isAdminUser} sales={sales||[]}
           onClose={()=>setExplainReq(null)} onSave={explainSave} onFound={isAdminUser?explainFound:null} />
       )}
     </div>
@@ -10262,9 +10283,9 @@ return(
             // still physically be here (excludes Resold/Handed Over, which
             // have already left).
             const wrReturnedStockRelevant=["RETURN_RECEIVED","EXCHANGED","REFUNDED","EXCHANGE_REFUND"];
-            const wrReturnedStockSource=returns
-              .filter(r=>wrReturnedStockRelevant.includes(r.status)&&(r.stockStatus||"in_office")==="in_office")
-              .map(r=>({returnId:r.id,item:r.item||"—",customer:r.customer||"—",receivedDate:r.receivedDate||r.refundDate||r.exchangeDate||""}));
+            const wrReturnedStockSource=returnStockRows(returns,wrReturnedStockRelevant)
+              .filter(r=>(r.stockStatus||"in_office")==="in_office")
+              .map(r=>({returnId:r.id,item:(r.item||"—")+(r._unit?" ("+r._unit+")":""),customer:r.customer||"—",receivedDate:r.receivedDate||r.refundDate||r.exchangeDate||""}));
             return (
               <WeeklyRoutinePanel shopId={shopId} shop={shop} user={user} rosieTasks={rosieTasks} isRosieTaskDue={isRosieTaskDue}
                 onMarkTaskDone={async(t)=>{ await dbMarkRosieTaskDone(t); reloadRosieTasks(); }}
@@ -13229,9 +13250,7 @@ const InventoryPage = ({ shopId, shop, user, sales, returns=[], setReturns, onEd
   // the Stock Sheet purely so its Print/Export can show it as its own box,
   // separate from Fresh Stock (it's a different ledger entirely; see the
   // sectionToggle comment above).
-  const returnedStockNow = React.useMemo(() => (returns||[]).filter(r =>
-    ["RETURN_RECEIVED","EXCHANGED","REFUNDED","EXCHANGE_REFUND"].includes(r.status) && (r.stockStatus||"in_office")==="in_office"
-  ), [returns]);
+  const returnedStockNow = React.useMemo(() => inOfficeRows(returns), [returns]);   // one entry per ITEM still in the office
 
   /* ── Stock checks: who looked at the stock and when (recorded even when nothing changed) ── */
   const secType = stockSection === "clothes" ? "clothes" : "hair";

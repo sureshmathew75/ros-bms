@@ -905,6 +905,11 @@ export const dbSaveReturn = async (ret) => {
     const { error } = await sb.from('returns').update({ resold_sale_id: ret.resoldSaleId || '' }).eq('id', ret.id);
     if (error) { console.warn('Could not save the resold-sale link (run returns_optional_columns.sql?):', error.message); _retWarn.push('resold_sale_id'); }
   }
+  // A return with several items keeps each item's own stock status / buyer / verified date here (see returnStock.js).
+  if (ok && sb && Array.isArray(ret.stockLines) && ret.stockLines.length) {
+    const { error } = await sb.from('returns').update({ stock_lines: JSON.stringify(ret.stockLines) }).eq('id', ret.id);
+    if (error) { console.warn('Could not save the per-item stock lines (run returns_optional_columns.sql?):', error.message); _retWarn.push('stock_lines'); }
+  }
   return ok;
 };
 
@@ -951,6 +956,7 @@ export const dbLoadReturns = async (shopId) => {
     resoldSaleId:         r.resold_sale_id || '',
     stockVerifiedAt:      r.stock_verified_at || '',
     stockVerifiedBy:      r.stock_verified_by || '',
+    stockLines:           (() => { try { const a = JSON.parse(r.stock_lines || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } })(),
   }));
 };
 
