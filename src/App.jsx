@@ -3117,12 +3117,13 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
           </div>
         </div>
       )}
-      <div style={{overflowX:"auto",border:"1px solid #e2e8f0",borderRadius:12,background:"white"}}>
+      {/* Fixed-height box: the left/right scroll bar sits at the bottom of the box, so it is always on screen however long the list is */}
+      <div className="ros-hscroll" style={{overflowX:"auto",overflowY:"auto",maxHeight:"calc(100vh - 230px)",minHeight:240,border:"1px solid #e2e8f0",borderRadius:12,background:"white"}}>
         <table style={{width:"100%",borderCollapse:"collapse",minWidth:900}}>
           <thead>
             <tr style={{background:"#f8fafc"}}>
               {["Received Date","Refund/Exchange Date","Refunded Amount","Customer","Item","Sale Date","Stock Status","Resold To","Remarks"].map(h=>(
-                <th key={h} style={{padding:"9px 10px",fontSize:10.5,fontWeight:800,color:"#64748b",textAlign:"left",textTransform:"uppercase",letterSpacing:"0.04em",borderBottom:"1px solid #e2e8f0",whiteSpace:"nowrap"}}>{h}</th>
+                <th key={h} style={{padding:"9px 10px",fontSize:10.5,fontWeight:800,color:"#64748b",textAlign:"left",textTransform:"uppercase",letterSpacing:"0.04em",borderBottom:"1px solid #e2e8f0",whiteSpace:"nowrap",position:"sticky",top:0,zIndex:1,background:"#f8fafc"}}>{h}</th>
               ))}
             </tr>
           </thead>
@@ -8547,6 +8548,12 @@ return(
         input[type=number]::-webkit-inner-spin-button,
         input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0;}
         input[type=number]{-moz-appearance:textfield;appearance:textfield;}
+        /* ── Left/right (horizontal) scroll bars stay visible on wide tables, even where the browser hides them until you scroll ── */
+        :is([style*="overflow-x: auto"],.ros-hscroll):not([style*="scrollbar-width: none"]){scrollbar-width:auto;scrollbar-color:#94a3b8 #e2e8f0;}
+        :is([style*="overflow-x: auto"],.ros-hscroll):not([style*="scrollbar-width: none"])::-webkit-scrollbar{height:12px;width:12px;background:#e2e8f0;}
+        :is([style*="overflow-x: auto"],.ros-hscroll):not([style*="scrollbar-width: none"])::-webkit-scrollbar-track{background:#e2e8f0;border-radius:6px;}
+        :is([style*="overflow-x: auto"],.ros-hscroll):not([style*="scrollbar-width: none"])::-webkit-scrollbar-thumb{background:#94a3b8;border-radius:6px;border:2px solid #e2e8f0;}
+        :is([style*="overflow-x: auto"],.ros-hscroll):not([style*="scrollbar-width: none"])::-webkit-scrollbar-thumb:hover{background:#64748b;}
         .sb-nav-btn:hover .sb-label{opacity:1!important;}
         .sb-nav-btn{position:relative;}
         /* ── Day Book eye-catcher ──────────────────────────────────────
