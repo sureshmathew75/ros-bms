@@ -3042,12 +3042,20 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
 
   const totalRefunded = sorted.reduce((a,r)=>a+(Number(r.refundAmount)||0),0);
 
+  // How the return was closed: "Refunded · date", "Exchanged · date" (both for Refund/Exchange). Same for every item of the return.
+  const closeInfo = (r) => {
+    const ret = r._ret || r, out = [];
+    if (ret.status==="REFUNDED" || ret.status==="EXCHANGE_REFUND") out.push({ label:"Refunded", date:ret.refundDate, color:"#6d28d9" });
+    if (ret.status==="EXCHANGED" || ret.status==="EXCHANGE_REFUND") out.push({ label:"Exchanged", date:ret.exchangeDate, color:"#a21caf" });
+    return out;
+  };
+
   const handlePrint = () => {
     const w = window.open("", "_blank");
     const rows = sorted.map(r => `
       <tr>
         <td>${r.receivedDate?fmtDate(r.receivedDate):"—"}</td>
-        <td>${r.refundDate?fmtDate(r.refundDate):"—"}</td>
+        <td>${closeInfo(r).map(c=>c.label+(c.date?" · "+fmtDate(c.date):"")).join("<br>")||"—"}</td>
         <td>${r.refundAmount?Number(r.refundAmount).toLocaleString("en-IN",{style:"currency",currency:"INR"}):"—"}</td>
         <td>${(r.customer||"—").toUpperCase()}</td>
         <td>${(r.item||"—").toUpperCase()}${r._unit?" ("+r._unit+")":""}${r._multi?" <span style=\"color:#94a3b8\">· item "+(r._idx+1)+" of "+r._count+"</span>":""}</td>
@@ -3065,7 +3073,7 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
       </style></head><body>
       <h1>📦 Returned Items Stock List</h1>
       <p>Generated ${new Date().toLocaleString("en-GB")} · ${sorted.length} item${sorted.length!==1?"s":""}</p>
-      <table><thead><tr><th>Received Date</th><th>Refunded Date</th><th>Refunded Amount</th><th>Customer</th><th>Item</th><th>Sale Date</th><th>Stock Status</th><th>Resold To</th><th>Remarks</th></tr></thead><tbody>${rows}</tbody></table>
+      <table><thead><tr><th>Received Date</th><th>Refund/Exchange Date</th><th>Refunded Amount</th><th>Customer</th><th>Item</th><th>Sale Date</th><th>Stock Status</th><th>Resold To</th><th>Remarks</th></tr></thead><tbody>${rows}</tbody></table>
       </body></html>`);
     w.document.close();
     setTimeout(()=>w.print(), 300);
@@ -3113,7 +3121,7 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
         <table style={{width:"100%",borderCollapse:"collapse",minWidth:900}}>
           <thead>
             <tr style={{background:"#f8fafc"}}>
-              {["Received Date","Refunded Date","Refunded Amount","Customer","Item","Sale Date","Stock Status","Resold To","Remarks"].map(h=>(
+              {["Received Date","Refund/Exchange Date","Refunded Amount","Customer","Item","Sale Date","Stock Status","Resold To","Remarks"].map(h=>(
                 <th key={h} style={{padding:"9px 10px",fontSize:10.5,fontWeight:800,color:"#64748b",textAlign:"left",textTransform:"uppercase",letterSpacing:"0.04em",borderBottom:"1px solid #e2e8f0",whiteSpace:"nowrap"}}>{h}</th>
               ))}
             </tr>
@@ -3140,7 +3148,11 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
                     {r.receivedDate?fmtDate(r.receivedDate):"—"}
                     {age!==null && <div style={{fontSize:10,color:age>60?"#b45309":"#94a3b8",fontWeight:600}}>{age===0?"today":age+" day"+(age!==1?"s":"")+" in office"}</div>}
                   </td>
-                  <td style={cellStyle}>{r.refundDate?fmtDate(r.refundDate):"—"}</td>
+                  <td style={{...cellStyle,whiteSpace:"nowrap"}}>
+                    {closeInfo(r).length===0 ? "—" : closeInfo(r).map(c=>(
+                      <div key={c.label} style={{lineHeight:1.35}}><span style={{fontWeight:800,color:c.color}}>{c.label}</span>{c.date && <span style={{color:"#475569"}}> · {fmtDate(c.date)}</span>}</div>
+                    ))}
+                  </td>
                   <td style={cellStyle}>
                     {r._first ? (
                       <input type="number" defaultValue={r.refundAmount||""} placeholder="0"
