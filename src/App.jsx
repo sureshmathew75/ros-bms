@@ -13,6 +13,7 @@ import ProductsPanel from "./components/ProductsPanel";
 import ExplainShortModal from "./components/StockShortModal";
 import SaleLinkInput, { saleDateIso } from "./components/SaleLinkInput";
 import EditStockEntryModal from "./components/EditStockEntryModal";
+import SaleQuickView from "./components/SaleQuickView";
 import ReturnBrief from "./components/ReturnBrief";
 import Rosie, { rosieOutfitFor, OUTFITS, OUTFIT_LABELS } from "./components/Rosie";
 import ROSIE_HELLO_IMG from "./rosie-hello.png";       // exact 3D picture of Rosie, used in her panel
@@ -9920,7 +9921,7 @@ return(
             <PriceListPanel shop={shop} shopId={shopId} user={user}/>
           )}
           {tab==="inventory"&&shopId==="ros-india"&&(
-            <InventoryPage shopId={shopId} shop={shop} user={user} sales={sales} returns={returns} setReturns={setReturns} />
+            <InventoryPage shopId={shopId} shop={shop} user={user} sales={sales} returns={returns} setReturns={setReturns} onEditSale={(sale)=>{setEditRow(sale);setModal("edit-sale");}} />
           )}
 
           {/* ── DESPATCH LOG (ROS India only — ROS Selections/Hairlines are
@@ -12831,7 +12832,7 @@ const stkArrow = (disabled) => ({ width:24, height:16, padding:0, borderRadius:5
   cursor:disabled?"default":"pointer", color:disabled?"#cbd5e1":"#334155", backgroundColor:"#f4f7fb",
   backgroundImage:"linear-gradient(180deg,#ffffff,#e6ecf4)", boxShadow:disabled?"none":"0 1px 0 #fff inset, 0 1px 3px rgba(15,23,42,.18)", opacity:disabled?0.6:1 });
 
-const InventoryPage = ({ shopId, shop, user, sales, returns=[], setReturns }) => {
+const InventoryPage = ({ shopId, shop, user, sales, returns=[], setReturns, onEditSale=null }) => {
   const isAdmin = user?.role === "superadmin" || user?.role === "admin";
   // "Stock" combines two separate ledgers behind one page: Fresh Stock is
   // this component's own inventory items/movements below; Returned Stock is
@@ -12860,6 +12861,7 @@ const InventoryPage = ({ shopId, shop, user, sales, returns=[], setReturns }) =>
   const [shortages, setShortages] = React.useState(null);  // stock shortages found in a physical count (null = the stock_shortages table is not set up yet)
   const [explainFor, setExplainFor] = React.useState(null); // shortage being explained by staff
   const [editMove, setEditMove] = React.useState(null);     // stock entry being edited
+  const [saleView, setSaleView] = React.useState(null);     // stock entry whose sale is open in the side card
   const who = user?.fullName || user?.name || "";           // saved with every stock change / check
 
   // Admin quick correction: type the actual quantity straight into the sheet,
@@ -13072,6 +13074,12 @@ const InventoryPage = ({ shopId, shop, user, sales, returns=[], setReturns }) =>
         if (res && res.ok) { setEditMove(null); load(); } else showAlert((res && res.error) || "Couldn't save — please check your connection and try again.");
       }}/>
   ) : null;
+  const saleViewItem = saleView ? items.find(i => i.id === saleView.itemId) : null;
+  const saleViewEl = saleView ? (
+    <SaleQuickView movement={saleView} itemName={saleViewItem ? saleViewItem.name : ""} sales={sales} shop={shop}
+      onClose={() => setSaleView(null)}
+      onEdit={onEditSale ? (sale) => onEditSale(sale) : null} />
+  ) : null;
   const explainModalEl = (explainFor && explainItem) ? (
     <ExplainShortModal item={explainItem} shortage={explainFor} who={who} isAdmin={isAdmin} sales={sales}
       onClose={() => setExplainFor(null)}
@@ -13273,7 +13281,7 @@ const InventoryPage = ({ shopId, shop, user, sales, returns=[], setReturns }) =>
               <div>
                 <div style={{fontSize:13,fontWeight:700,color:"#0f172a"}}>
                   {m.type==="restock" ? "🟢 Restocked" : isCorrection ? "⚖️ Stock Corrected" : "🔴 Sold"}
-                  {m.type==="sale" && m.customer && <span style={{color:"#64748b",fontWeight:600,textTransform:"uppercase"}}> to {m.customer}</span>}
+                  {m.type==="sale" && m.customer && <span style={{color:"#64748b",fontWeight:600}}><MoveCustomer m={m} rights={{onOpenSale:(x)=>setSaleView(x)}} onClose={()=>{}} prefix=" to " /></span>}
                 </div>
                 <div style={{fontSize:11,color:"#94a3b8",marginTop:2}}>
                   {fmtDate(m.date)}{m.loggedAt?` · ${fmtWhen(m.loggedAt)}`:""}{m.byName?` · by ${m.byName}`:""}{m.saleId?` · Invoice ${m.saleId}`:""}{m.note?` · ${m.note}`:""}
@@ -13307,6 +13315,7 @@ const InventoryPage = ({ shopId, shop, user, sales, returns=[], setReturns }) =>
 
         {explainModalEl}
 {editModalEl}
+{saleViewEl}
 
         {soldFor && (
           <LogSaleModal item={soldFor} sales={sales} onClose={()=>setSoldFor(null)} onSave={async(qty,customer,date,note,saleId)=>{
@@ -13416,7 +13425,7 @@ const InventoryPage = ({ shopId, shop, user, sales, returns=[], setReturns }) =>
           onSetStock={isAdmin ? setStockQuickly : null}
           shortByItem={shortByItem}
           onExplainShort={openExplain}
-          moveRights={{ canEdit: canEditMove, canChange: canChangeMove, onEdit: (m)=>setEditMove(m), onDelete: deleteMove }}
+          moveRights={{ canEdit: canEditMove, canChange: canChangeMove, onEdit: (m)=>setEditMove(m), onDelete: deleteMove, onOpenSale: (m)=>setSaleView(m) }}
           onExplainCorrection={(item, closing, now) => setExplainFor({ id: "CORR-"+item.id, corr: true, itemId: item.id, kind: now > closing ? "extra" : "short", systemQty: closing, countedQty: now, shortQty: Math.abs(now - closing), explainedQty: 0, foundBy: "", foundAt: "", log: "" })}
           onSelectItem={(id)=>setSelectedItemId(id)}
           fmtDate={fmtDate}
@@ -13528,7 +13537,7 @@ const InventoryPage = ({ shopId, shop, user, sales, returns=[], setReturns }) =>
                             <div style={{minWidth:0}}>
                               <div style={{fontSize:12.5,fontWeight:700,color:"#0f172a"}}>
                                 {m.type==="restock"?"🟢 Restocked":isCorrection?"⚖️ Corrected":"🔴 Sold"} · <span style={{textTransform:"uppercase"}}>{it?.name||"(deleted item)"}</span>
-                                {m.type==="sale" && m.customer && <span style={{color:"#64748b",fontWeight:600,textTransform:"uppercase"}}> — {m.customer}</span>}
+                                {m.type==="sale" && m.customer && <span style={{color:"#64748b",fontWeight:600}}><MoveCustomer m={m} rights={{onOpenSale:(x)=>setSaleView(x)}} onClose={()=>{}} /></span>}
                               </div>
                               {(m.byName || m.loggedAt) && <div style={{fontSize:10.5,color:"#64748b",marginTop:1}}>{m.loggedAt ? fmtWhen(m.loggedAt) : ""}{m.byName ? (m.loggedAt ? " · " : "") + "by " + m.byName : ""}</div>}
                               {m.note && <div style={{fontSize:10.5,color:"#94a3b8",marginTop:1}}>{m.note}</div>}
@@ -13585,6 +13594,7 @@ const InventoryPage = ({ shopId, shop, user, sales, returns=[], setReturns }) =>
 
       {explainModalEl}
 {editModalEl}
+{saleViewEl}
 
       {soldFor && (
         <LogSaleModal item={soldFor} sales={sales} onClose={()=>setSoldFor(null)} onSave={async(qty,customer,date,note,saleId)=>{
@@ -14081,6 +14091,18 @@ function popoverFixedStyle(anchor, width, estHeight) {
 }
 
 // ✏️ / 🗑 for one stock entry inside a popover (only the buttons the person is allowed to use).
+// Customer name on a stock entry — a button that opens the sale behind it (when the sheet allows it), else plain text.
+const MoveCustomer = ({ m, rights, onClose, prefix = " — " }) => {
+  if (!m.customer) return null;
+  if (!rights || !rights.onOpenSale || m.type === "restock" || m.type === "correction") return <span style={{textTransform:"uppercase"}}>{prefix}{m.customer}</span>;
+  return (
+    <span style={{textTransform:"uppercase"}}>{prefix}
+      <button title="Open this customer's sale" onClick={()=>{ onClose(); rights.onOpenSale(m); }}
+        style={{ border:"none", background:"transparent", padding:0, margin:0, font:"inherit", color:"#1d4ed8", fontWeight:700, textTransform:"uppercase", cursor:"pointer", textDecoration:"underline dotted", textUnderlineOffset:2 }}>{m.customer} ↗</button>
+    </span>
+  );
+};
+
 const MoveActionBtns = ({ m, rights, onClose }) => {
   if (!rights) return null;
   const mini = (bd, bg, fg) => ({ border:"1px solid "+bd, background:bg, color:fg, borderRadius:6, width:20, height:20, cursor:"pointer", fontSize:10, lineHeight:1, padding:0, fontFamily:"inherit", flexShrink:0 });
@@ -14111,7 +14133,7 @@ const CellMovementPopover = ({ item, date, anchor, movements, fmtDate, onClose, 
           <div key={m.id} style={{ display:"flex", justifyContent:"space-between", gap:8, fontSize:11, padding:"4px 0", borderTop:"1px solid #f1f5f9" }}>
             <span style={{ color:"#475569" }}>
               {m.type==="restock"?"🟢 Restocked":isCorrection?"⚖️ Corrected":"🔴 Sold"}
-              {m.customer ? <span style={{textTransform:"uppercase"}}> — {m.customer}</span> : ""}
+              <MoveCustomer m={m} rights={rights} onClose={onClose} />
             </span>
             <span style={{ fontWeight:800, color: signedQty>0?"#166534":"#991b1b", whiteSpace:"nowrap" }}>{signedQty>0?"+":""}{signedQty}<MoveActionBtns m={m} rights={rights} onClose={onClose} /></span>
           </div>
@@ -14148,7 +14170,7 @@ const MonthMovementsPopover = ({ item, type, anchor, monthLabel, moves, fmtDate,
       ) : sorted.map(m => (
         <div key={m.id} style={{ display:"flex", justifyContent:"space-between", gap:8, fontSize:11, padding:"4px 0", borderTop:"1px solid #f1f5f9" }}>
           <span style={{ color:"#475569" }}>
-            {fmtDate(m.date)}{type==="sale" && m.customer ? <span style={{textTransform:"uppercase"}}> — {m.customer}</span> : ""}{(type==="restock"||type==="correction") && m.note ? " — "+m.note : ""}
+            {fmtDate(m.date)}{type==="sale" ? <MoveCustomer m={m} rights={rights} onClose={onClose} /> : ""}{(type==="restock"||type==="correction") && m.note ? " — "+m.note : ""}
           </span>
           <span style={{ fontWeight:800, color: type==="sale"?"#991b1b":type==="restock"?"#166534":(Number(m.qty)>=0?"#166534":"#991b1b"), whiteSpace:"nowrap" }}>
             {type==="sale" ? "−" : type==="restock" ? "+" : (Number(m.qty)>=0?"+":"")}{Number(m.qty)||0}<MoveActionBtns m={m} rights={rights} onClose={onClose} />
