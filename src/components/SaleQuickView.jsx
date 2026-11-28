@@ -7,6 +7,7 @@ import { saleDateIso } from "./SaleLinkInput";
    A side card (bottom sheet on a phone) with the order at a glance: who, what, how much, where it is now.
    "Edit sale" opens the normal Edit Sale form on top of it, so nothing is saved differently from the Sales page. */
 
+const ARIAL = "Arial, Helvetica, sans-serif";
 const NON_WORD = new RegExp("[^a-z0-9\\u0d00-\\u0d7f]+", "g");   // keeps letters, digits and Malayalam
 const norm = (s) => String(s || "").toLowerCase().replace(NON_WORD, " ").trim();
 const dayText = (raw) => {
@@ -89,7 +90,7 @@ export default function SaleQuickView({ movement, itemName = "", sales = [], sho
   ] : [];
 
   const panel = (
-    <div style={{ position: "fixed", inset: 0, zIndex: 58, display: "flex", justifyContent: "flex-end", alignItems: isMob ? "flex-end" : "stretch" }}>
+    <div style={{ position: "fixed", inset: 0, zIndex: 58, display: "flex", justifyContent: "flex-end", alignItems: isMob ? "flex-end" : "stretch", fontFamily: ARIAL }}>
       <div onClick={onClose} style={{ position: "absolute", inset: 0, background: "rgba(15,23,42,0.42)", backdropFilter: "blur(3px)" }} />
       <div style={{ position: "relative", width: isMob ? "100%" : 460, maxWidth: "100%", height: isMob ? "90vh" : "100%", background: "#f4f6fa", display: "flex", flexDirection: "column", boxShadow: "-12px 0 40px rgba(15,23,42,0.28)", borderRadius: isMob ? "20px 20px 0 0" : 0, overflow: "hidden" }}>
         {/* header */}
@@ -98,9 +99,9 @@ export default function SaleQuickView({ movement, itemName = "", sales = [], sho
             <div style={{ minWidth: 0, flex: 1 }}>
               <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.85 }}>Sale behind this stock entry</div>
               <div style={{ fontSize: 19, fontWeight: 800, marginTop: 2, textTransform: "uppercase", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{sale ? sale.customer : (movement.customer || "—")}</div>
-              {sale && <div style={{ fontSize: 12, opacity: 0.92, marginTop: 3, fontFamily: "DM Mono,monospace" }}>{sale.id} · {dayText(sale.date)}</div>}
+              {sale && <div style={{ fontSize: 12, opacity: 0.92, marginTop: 3, fontFamily: ARIAL }}>{sale.id} · {dayText(sale.date)}</div>}
             </div>
-            <button onClick={onClose} title="Close" style={{ width: 30, height: 30, borderRadius: "50%", border: "none", background: "rgba(255,255,255,0.22)", color: "white", fontSize: 18, cursor: "pointer", lineHeight: 1, flexShrink: 0 }}>×</button>
+            <button onClick={onClose} title="Close" style={{ fontFamily: "inherit", width: 30, height: 30, borderRadius: "50%", border: "none", background: "rgba(255,255,255,0.22)", color: "white", fontSize: 18, cursor: "pointer", lineHeight: 1, flexShrink: 0 }}>×</button>
           </div>
           {sale && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
@@ -133,7 +134,7 @@ export default function SaleQuickView({ movement, itemName = "", sales = [], sho
                 <button key={c.id} onClick={() => setPickedId(c.id)}
                   style={{ flexShrink: 0, padding: "6px 10px", borderRadius: 10, cursor: "pointer", fontFamily: "inherit", textAlign: "left",
                     border: "1.5px solid " + (c.id === (sale && sale.id) ? accent : "#dbe3ee"), background: c.id === (sale && sale.id) ? accent + "14" : "white" }}>
-                  <div style={{ fontSize: 11, fontWeight: 800, color: "#0f172a", fontFamily: "DM Mono,monospace" }}>{c.id}</div>
+                  <div style={{ fontSize: 11, fontWeight: 800, color: "#0f172a", fontFamily: ARIAL }}>{c.id}</div>
                   <div style={{ fontSize: 10, color: "#64748b" }}>{dayText(c.date)} · {money(c.amount)}</div>
                 </button>
               ))}
@@ -145,7 +146,7 @@ export default function SaleQuickView({ movement, itemName = "", sales = [], sho
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 10 }}>
               <div style={{ background: "white", border: "1px solid #e5eaf1", borderRadius: 12, padding: "10px 12px" }}>
                 <div style={{ fontSize: 9.5, fontWeight: 800, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.07em" }}>Amount received</div>
-                <div style={{ fontSize: 20, fontWeight: 800, color: "#0f172a", fontFamily: "DM Mono,monospace", marginTop: 2 }}>{money(sale.amount)}</div>
+                <div style={{ fontSize: 20, fontWeight: 800, color: "#0f172a", fontFamily: ARIAL, marginTop: 2 }}>{money(sale.amount)}</div>
               </div>
               <div style={{ background: "white", border: "1px solid #e5eaf1", borderRadius: 12, padding: "10px 12px" }}>
                 <div style={{ fontSize: 9.5, fontWeight: 800, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.07em" }}>Payment to</div>
@@ -166,15 +167,15 @@ export default function SaleQuickView({ movement, itemName = "", sales = [], sho
                       {hit && <span style={{ marginLeft: 6, fontSize: 9.5, fontWeight: 800, color: accent, background: accent + "14", border: "1px solid " + accent + "44", borderRadius: 999, padding: "1px 7px", textTransform: "none", whiteSpace: "nowrap" }}>this stock item</span>}
                     </div>
                     <div style={{ fontSize: 11.5, color: "#64748b", whiteSpace: "nowrap" }}>× {l.qty}</div>
-                    {l.price > 0 && <div style={{ fontSize: 12, fontWeight: 800, fontFamily: "DM Mono,monospace", color: "#0f172a", minWidth: 64, textAlign: "right" }}>{money(l.price * l.qty)}</div>}
+                    {l.price > 0 && <div style={{ fontSize: 12, fontWeight: 800, fontFamily: ARIAL, color: "#0f172a", minWidth: 64, textAlign: "right" }}>{money(l.price * l.qty)}</div>}
                   </div>
                 );
               })}
               {(Number(sale.discount) > 0 || Number(sale.otherCharges) > 0) && (
                 <div style={{ borderTop: "1px dashed #dbe3ee", marginTop: 4, paddingTop: 6, fontSize: 11.5, color: "#64748b", display: "grid", gap: 3 }}>
-                  {sub > 0 && <div style={{ display: "flex", justifyContent: "space-between" }}><span>Items</span><span style={{ fontFamily: "DM Mono,monospace" }}>{money(sub)}</span></div>}
-                  {Number(sale.discount) > 0 && <div style={{ display: "flex", justifyContent: "space-between" }}><span>Discount</span><span style={{ fontFamily: "DM Mono,monospace", color: "#166534" }}>− {money(sale.discount)}</span></div>}
-                  {Number(sale.otherCharges) > 0 && <div style={{ display: "flex", justifyContent: "space-between" }}><span>{sale.otherChargesLabel || "Other charges"}</span><span style={{ fontFamily: "DM Mono,monospace" }}>+ {money(sale.otherCharges)}</span></div>}
+                  {sub > 0 && <div style={{ display: "flex", justifyContent: "space-between" }}><span>Items</span><span style={{ fontFamily: ARIAL }}>{money(sub)}</span></div>}
+                  {Number(sale.discount) > 0 && <div style={{ display: "flex", justifyContent: "space-between" }}><span>Discount</span><span style={{ fontFamily: ARIAL, color: "#166534" }}>− {money(sale.discount)}</span></div>}
+                  {Number(sale.otherCharges) > 0 && <div style={{ display: "flex", justifyContent: "space-between" }}><span>{sale.otherChargesLabel || "Other charges"}</span><span style={{ fontFamily: ARIAL }}>+ {money(sale.otherCharges)}</span></div>}
                 </div>
               )}
             </Card>
@@ -194,7 +195,7 @@ export default function SaleQuickView({ movement, itemName = "", sales = [], sho
                   </React.Fragment>
                 ))}
               </div>
-              {sale.trackingNo ? <div style={{ marginTop: 10, fontSize: 11.5, color: "#475569" }}>📦 Tracking: <b style={{ fontFamily: "DM Mono,monospace" }}>{sale.trackingNo}</b></div> : null}
+              {sale.trackingNo ? <div style={{ marginTop: 10, fontSize: 11.5, color: "#475569" }}>📦 Tracking: <b style={{ fontFamily: ARIAL }}>{sale.trackingNo}</b></div> : null}
             </Card>
 
             {/* customer + details */}
