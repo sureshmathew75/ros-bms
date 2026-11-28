@@ -3039,6 +3039,7 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
     await persist(updated);
   };
   const [saleViewRet,setSaleViewRet]=React.useState(null);   // resold return whose sale is open in the side card
+  const [custViewRow,setCustViewRow]=React.useState(null);   // returned customer whose original sale is open in the side card
 
   const totalRefunded = sorted.reduce((a,r)=>a+(Number(r.refundAmount)||0),0);
 
@@ -3161,7 +3162,12 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
                         style={{...inputStyle,width:90}} onFocus={e=>e.target.style.border="1px solid #e2e8f0"}/>
                     ) : <span title="One refund for the whole return — shown on its first item" style={{fontSize:12,color:"#cbd5e1"}}>↳ same return</span>}
                   </td>
-                  <td style={{...cellStyle,textTransform:"uppercase"}}>{r.customer||"—"}</td>
+                  <td style={{...cellStyle,textTransform:"uppercase"}}>
+                    {r.customer
+                      ? <button type="button" onClick={()=>setCustViewRow(r)} title="Open this customer's sale — see how the deal was dealt with and closed"
+                          style={{border:"none",background:"none",padding:0,margin:0,font:"inherit",fontWeight:700,color:shop.accent||"#be185d",cursor:"pointer",textTransform:"uppercase",textAlign:"left",textDecoration:"underline",textDecorationStyle:"dotted",textUnderlineOffset:3}}>{r.customer}</button>
+                      : "—"}
+                  </td>
                   <td style={{...cellStyle,fontWeight:600,color:"#0f172a",maxWidth:160,textTransform:"uppercase"}}>
                     {r.item||"—"}{r._unit && <span style={{fontWeight:600,color:"#64748b",textTransform:"none"}}> ({r._unit})</span>}
                     {r._multi && <div style={{marginTop:2}}><span title="This customer returned several items — each one has its own row" style={{fontSize:9.5,fontWeight:800,color:"#7c3aed",background:"#f5f3ff",border:"1px solid #ddd6fe",borderRadius:999,padding:"1px 7px",textTransform:"none",whiteSpace:"nowrap"}}>item {r._idx+1} of {r._count}</span></div>}
@@ -3240,6 +3246,11 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
         <SaleQuickView movement={{customer:saleViewRet.resoldTo,saleId:saleViewRet.resoldSaleId,date:saleViewRet.resoldDate||"",type:"sale",qty:1}} itemName={saleViewRet.item||""} sales={sales||[]} shop={shop}
           subject="returned item" entryNote={"Returned item resold · "+String(saleViewRet.item||"").toUpperCase()+(saleViewRet.resoldDate?" · "+fmtDate(saleViewRet.resoldDate):"")}
           onClose={()=>setSaleViewRet(null)} onEdit={onEditSale?(sale)=>onEditSale(sale):null} />
+      )}
+      {custViewRow && (
+        <SaleQuickView movement={{customer:custViewRow.customer,saleId:custViewRow.saleId||"",date:getSaleDate(custViewRow)||custViewRow.receivedDate||"",type:"sale",qty:1}} itemName={custViewRow.item||""} sales={sales||[]} shop={shop}
+          subject="returned item" entryNote={"Returned: "+String(custViewRow.item||"").toUpperCase()+(custViewRow.receivedDate?" · received "+fmtDate(custViewRow.receivedDate):"")+" · "+(closeInfo(custViewRow).map(c=>c.label+(c.date?" "+fmtDate(c.date):"")).join(" + ")||"not closed yet")+(Number(custViewRow._ret.refundAmount)>0?" · refund "+(shop.symbol||"₹")+Number(custViewRow._ret.refundAmount).toLocaleString():"")}
+          onClose={()=>setCustViewRow(null)} onEdit={onEditSale?(sale)=>onEditSale(sale):null} />
       )}
       {explainReq && (
         <ExplainMissingReturnModal request={explainReq} ret={relevant.find(r=>r.id===explainReq.returnId) || relevant.find(r=>r._ret.id===explainReq.returnId)} who={whoUser} isAdmin={isAdminUser} sales={sales||[]}
