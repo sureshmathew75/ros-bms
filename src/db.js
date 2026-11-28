@@ -819,6 +819,10 @@ export const dbNextReturnId = async () => {
   return `RET-${year}-${String(num + 1).padStart(4, '0')}`;
 };
 
+/* Optional return columns the database does not have yet (filled by dbSaveReturn, read once by the screen that saved). */
+let _retWarn = [];
+export const dbTakeReturnSaveWarning = () => { const w = [..._retWarn]; _retWarn = []; return w; };
+
 const _dbSaveReturnCore = async (ret) => {
   if (!sb) return false;
   const basePayload = {
@@ -868,12 +872,24 @@ const _dbSaveReturnCore = async (ret) => {
     ? await sb.from('returns').update(fullPayload).eq('id', ret.id)
     : await sb.from('returns').insert(fullPayload);
   if (error) {
-    console.warn('Save return failed with the newer optional fields — retrying without them (run the pending ALTER TABLE to enable them):', error.message);
+    // One missing optional column used to drop ALL of them (so e.g. "Who bought it" silently vanished on refresh). Now the core fields are
+    // saved first, then each optional group on its own — a missing column only affects its own group, and is reported (dbTakeReturnSaveWarning).
+    console.warn('Save return failed with the newer optional fields — saving them group by group:', error.message);
     const { error: error2 } = existing
       ? await sb.from('returns').update(basePayload).eq('id', ret.id)
       : await sb.from('returns').insert(basePayload);
     if (error2) { console.error('Save return error:', error2); return false; }
-    console.log('✅ Return saved (without the newer optional fields):', ret.id);
+    const groups = {
+      'resold_to / resold_date': { resold_to: fullPayload.resold_to, resold_date: fullPayload.resold_date },
+      'refund_deduction': { refund_deduction: fullPayload.refund_deduction },
+      'exchange_sale_id / exchange_tracking_no': { exchange_sale_id: fullPayload.exchange_sale_id, exchange_tracking_no: fullPayload.exchange_tracking_no },
+      'requested_resolution': { requested_resolution: fullPayload.requested_resolution },
+    };
+    for (const [name, patch] of Object.entries(groups)) {
+      const { error: ge } = await sb.from('returns').update(patch).eq('id', ret.id);
+      if (ge) { console.warn('Return field group not saved (' + name + '):', ge.message); _retWarn.push(name); }
+    }
+    console.log('✅ Return saved (some optional fields may be missing in the database):', ret.id);
     return true;
   }
   console.log('✅ Return saved:', ret.id);
@@ -887,7 +903,7 @@ export const dbSaveReturn = async (ret) => {
   const ok = await _dbSaveReturnCore(ret);
   if (ok && sb && (ret.resoldSaleId || ret.stockStatus === 'resold')) {
     const { error } = await sb.from('returns').update({ resold_sale_id: ret.resoldSaleId || '' }).eq('id', ret.id);
-    if (error) console.warn('Could not save the resold-sale link (run returns_resold_sale.sql?):', error.message);
+    if (error) { console.warn('Could not save the resold-sale link (run returns_optional_columns.sql?):', error.message); _retWarn.push('resold_sale_id'); }
   }
   return ok;
 };

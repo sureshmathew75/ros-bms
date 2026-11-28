@@ -59,7 +59,7 @@ import { dbLoadSales, dbSaveSale, dbDeleteSale, dbSaveCustomer, dbLoadCustomers,
   dbLoadAuditDismissals, dbDismissAuditFinding,
   dbLoadAttendanceRecords, dbClockIn, dbClockOut, dbSetAttendanceRecord,
   dbLoadAttendanceHolidays, dbAddAttendanceHoliday, dbRemoveAttendanceHoliday,
-  dbLoadInventoryItems, dbAddInventoryItem, dbUpdateInventoryItem, dbDeleteInventoryItem, dbLoadInventoryMovements, dbAddInventoryMovement, dbLoadStockChecks, dbAddStockCheck, dbLoadStockShortages, dbAddStockShortage, dbCancelStockShortage, dbExplainStockShortage, dbExplainCorrection, dbUpdateInventoryMovement, dbLoadPriceOverrides, dbLoadDespatchSections, dbLoadReturnStockRequests, dbAddReturnStockRequests, dbCancelReturnStockRequest, dbExplainReturnStockRequest, dbVerifyReturnsStock, dbDeleteInventoryMovement, dbResetInventoryItems, dbSetInventoryItemOrder,
+  dbLoadInventoryItems, dbAddInventoryItem, dbUpdateInventoryItem, dbDeleteInventoryItem, dbLoadInventoryMovements, dbAddInventoryMovement, dbLoadStockChecks, dbAddStockCheck, dbLoadStockShortages, dbAddStockShortage, dbCancelStockShortage, dbExplainStockShortage, dbExplainCorrection, dbUpdateInventoryMovement, dbLoadPriceOverrides, dbLoadDespatchSections, dbLoadReturnStockRequests, dbTakeReturnSaveWarning, dbAddReturnStockRequests, dbCancelReturnStockRequest, dbExplainReturnStockRequest, dbVerifyReturnsStock, dbDeleteInventoryMovement, dbResetInventoryItems, dbSetInventoryItemOrder,
   dbLoadUpfrontRefunds, dbAddUpfrontRefund, dbDeleteUpfrontRefund,
   dbLoadGiftVouchers, dbAddGiftVoucher, dbUpdateGiftVoucher, dbDeleteGiftVoucher,
   dbLoadStaffSalaries, dbSaveStaffSalary, dbLoadStaffPositions, dbSaveStaffPosition, dbLoadCarryForward, dbUpdateCarryForward,
@@ -2991,7 +2991,7 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
         stockStatus: f.outcome==="resold" ? "resold" : f.outcome==="handed" ? "handed_over" : "missing",
         ...(f.outcome==="resold" ? { resoldTo:f.who, resoldDate:f.happenedOn, resoldSaleId:f.saleId||"" } : {}) };
       setReturns(prev => prev.map(r => r.id===ret.id ? upd : r));
-      await dbSaveReturn(upd);
+      await persist(upd);
     }
     setExplainReq(null);
     if (reloadRequests) await reloadRequests();
@@ -3003,17 +3003,24 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
     if (reloadRequests) await reloadRequests();
   };
 
+  // Saves a return and tells the user if the database could not keep something (so nothing "disappears" silently on refresh).
+  const persist = async (updated) => {
+    const ok = await dbSaveReturn(updated);
+    const missing = dbTakeReturnSaveWarning();
+    if (!ok) showAlert("Couldn't save this change — please check your connection and try again.");
+    else if (missing.length) showAlert("This was saved on screen, but your database is missing a column for: "+missing.join(", ")+".\n\nThe change will disappear after a refresh until you run returns_optional_columns.sql once in Supabase (SQL Editor).");
+  };
   const saveField = async (ret, field, value) => {
     const updated = { ...ret, [field]: value };
     setReturns(prev => prev.map(r => r.id===ret.id ? updated : r));
-    await dbSaveReturn(updated);
+    await persist(updated);
   };
 
   // Several fields at once (used when a Resold item is linked to its sale: name + sale + date together)
   const saveFields = async (ret, patch) => {
     const updated = { ...ret, ...patch };
     setReturns(prev => prev.map(r => r.id===ret.id ? updated : r));
-    await dbSaveReturn(updated);
+    await persist(updated);
   };
   const [saleViewRet,setSaleViewRet]=React.useState(null);   // resold return whose sale is open in the side card
 
