@@ -933,6 +933,8 @@ export const dbLoadReturns = async (shopId) => {
     exchangeTrackingNo:   r.exchange_tracking_no || '',
     requestedResolution:  r.requested_resolution || '',
     resoldSaleId:         r.resold_sale_id || '',
+    stockVerifiedAt:      r.stock_verified_at || '',
+    stockVerifiedBy:      r.stock_verified_by || '',
   }));
 };
 
@@ -2639,5 +2641,15 @@ export const dbExplainReturnStockRequest = async (id, { outcome = '', who = '', 
   const now = new Date().toISOString();
   const { error } = await sb.from('return_stock_requests').update({ status: 'EXPLAINED', outcome, who, happened_on: happenedOn, explanation, explained_by: by, explained_at: now, closed_at: now }).eq('id', id);
   if (error) { console.error('Explain return stock request error:', error); return { error: error.message }; }
+  return { ok: true };
+};
+
+/* "Verified in stock" — someone physically saw these returned items in the office on a date (returns.stock_verified_at / _by — run
+   returns_stock_verified.sql once). Kept out of dbSaveReturn so it can never block a normal return save. */
+export const dbVerifyReturnsStock = async (ids = [], date = '', by = '') => {
+  if (!sb) return { error: 'No Supabase client' };
+  if (!ids.length) return { ok: true };
+  const { error } = await sb.from('returns').update({ stock_verified_at: date, stock_verified_by: by || '' }).in('id', ids);
+  if (error) { console.error('Verify returns stock error:', error); return { error: error.message + ' (run returns_stock_verified.sql in Supabase once)' }; }
   return { ok: true };
 };

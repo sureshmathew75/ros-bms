@@ -14,15 +14,18 @@ const dayText = (raw) => {
 };
 
 export function ReturnCheckModal({ rows, askedIds = [], onClose, onSubmit }) {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const [checkedOn, setCheckedOn] = React.useState(todayIso);
   const [missing, setMissing] = React.useState({});
   const [q, setQ] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const shown = rows.filter(r => !q.trim() || `${r.customer} ${r.item}`.toLowerCase().includes(q.trim().toLowerCase()));
   const picked = rows.filter(r => missing[r.id]);
+  const present = rows.filter(r => !missing[r.id] && !askedIds.includes(r.id));   // not ticked = seen on the shelf → verified
   const submit = async () => {
-    if (!picked.length || saving) return;
+    if (saving || !checkedOn || checkedOn > todayIso) return;
     setSaving(true);
-    await onSubmit(picked);
+    await onSubmit(picked, present, checkedOn);
     setSaving(false);
   };
   return (
@@ -34,7 +37,11 @@ export function ReturnCheckModal({ rows, askedIds = [], onClose, onSubmit }) {
             <button onClick={onClose} style={{ border: "none", background: "transparent", fontSize: 18, cursor: "pointer", color: "#94a3b8" }}>✕</button>
           </div>
           <div style={{ fontSize: 12, color: "#64748b", lineHeight: 1.45, margin: "4px 0 10px" }}>
-            These are the {rows.length} returned item{rows.length !== 1 ? "s" : ""} the system says are <b>in the office</b>. Look for each one on the shelf and <b>tick the ones you could not find</b>. Staff will then be asked to explain where each went.
+            These are the {rows.length} returned item{rows.length !== 1 ? "s" : ""} the system says are <b>in the office</b>. Look for each one on the shelf and <b>tick the ones you could not find</b> — staff will be asked to explain those. Every item you leave unticked is saved as <b>✓ verified in stock</b> on the date below.
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+            <span style={{ ...lbl, margin: 0 }}>Checked on</span>
+            <input type="date" max={todayIso} value={checkedOn} onChange={e => setCheckedOn(e.target.value)} style={{ ...inp, width: "auto" }} />
           </div>
           <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search customer or item…" style={inp} />
         </div>
@@ -53,18 +60,18 @@ export function ReturnCheckModal({ rows, askedIds = [], onClose, onSubmit }) {
                     <span style={{ textTransform: "uppercase" }}>{r.customer || "—"}</span>{r.receivedDate ? " · received " + dayText(r.receivedDate) : ""}
                   </div>
                 </div>
-                {asked ? <span style={{ fontSize: 10.5, fontWeight: 800, color: "#b91c1c" }}>already asked</span> : on ? <span style={{ fontSize: 11, fontWeight: 800, color: "#b91c1c" }}>Not found</span> : <span style={{ fontSize: 11, color: "#94a3b8" }}>Here</span>}
+                {asked ? <span style={{ fontSize: 10.5, fontWeight: 800, color: "#b91c1c" }}>already asked</span> : on ? <span style={{ fontSize: 11, fontWeight: 800, color: "#b91c1c" }}>Not found</span> : <span style={{ fontSize: 11, fontWeight: 700, color: "#166534" }}>✓ Here</span>}
               </label>
             );
           })}
         </div>
         <div style={{ display: "flex", gap: 10, padding: "12px 20px 16px", borderTop: "1px solid #f1f5f9" }}>
-          <button onClick={onClose} style={{ flex: 1, padding: "10px 0", borderRadius: 9, border: "1px solid #e2e8f0", background: "white", color: "#374151", fontWeight: 700, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>
-            {picked.length ? "Cancel" : "Close — all found"}
-          </button>
-          <button onClick={submit} disabled={!picked.length || saving}
-            style={{ flex: 1.6, padding: "10px 0", borderRadius: 9, border: "none", background: "#b91c1c", color: "white", fontWeight: 800, fontSize: 13, cursor: picked.length && !saving ? "pointer" : "default", opacity: picked.length && !saving ? 1 : 0.5, fontFamily: "inherit" }}>
-            {saving ? "Saving…" : "Ask staff to explain" + (picked.length ? " (" + picked.length + ")" : "")}
+          <button onClick={onClose} style={{ flex: 1, padding: "10px 0", borderRadius: 9, border: "1px solid #e2e8f0", background: "white", color: "#374151", fontWeight: 700, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>Cancel</button>
+          <button onClick={submit} disabled={saving || (!picked.length && !present.length)}
+            style={{ flex: 1.8, padding: "10px 0", borderRadius: 9, border: "none", background: picked.length ? "#b91c1c" : "#166534", color: "white", fontWeight: 800, fontSize: 13, cursor: saving ? "default" : "pointer", opacity: saving || (!picked.length && !present.length) ? 0.5 : 1, fontFamily: "inherit" }}>
+            {saving ? "Saving…" : picked.length
+              ? "Save check — " + present.length + " verified, ask staff about " + picked.length
+              : "Save check — all " + present.length + " verified ✓"}
           </button>
         </div>
       </div>
@@ -143,6 +150,31 @@ export function ExplainMissingReturnModal({ request, ret, who = "", isAdmin = fa
             {isAdmin ? "It was found in the office — cancel this request" : "I found it in the office — close this request"}
           </button>
         )}
+      </div>
+    </div>
+  );
+}
+
+/* Verify one returned item (or a few) as seen in stock, on a date you choose (today by default). */
+export function VerifyStockModal({ title, who = "", onClose, onSave }) {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const [date, setDate] = React.useState(todayIso);
+  const [saving, setSaving] = React.useState(false);
+  const ok = date && date <= todayIso;
+  return (
+    <div style={shade}>
+      <div style={{ background: "white", borderRadius: 16, padding: 22, maxWidth: 340, width: "92%", boxShadow: "0 24px 60px rgba(0,0,0,0.35)" }}>
+        <div style={{ fontSize: 14, fontWeight: 800, color: "#0f172a", marginBottom: 6 }}>✓ Verified in stock</div>
+        <div style={{ fontSize: 12, color: "#475569", lineHeight: 1.5, marginBottom: 12 }}>
+          <b style={{ textTransform: "uppercase" }}>{title}</b><br />I saw this item in the office. It is saved with the date{who ? " and your name (" + who + ")" : ""}, so it can be checked again later.
+        </div>
+        <label style={lbl}>Date checked</label>
+        <input type="date" max={todayIso} value={date} onChange={e => setDate(e.target.value)} style={{ ...inp, marginBottom: 16 }} />
+        <div style={{ display: "flex", gap: 10 }}>
+          <button onClick={onClose} style={{ flex: 1, padding: "10px 0", borderRadius: 9, border: "1px solid #e2e8f0", background: "white", color: "#374151", fontWeight: 700, fontSize: 13, cursor: "pointer", fontFamily: "inherit" }}>Cancel</button>
+          <button disabled={!ok || saving} onClick={async () => { setSaving(true); await onSave(date); setSaving(false); }}
+            style={{ flex: 1.4, padding: "10px 0", borderRadius: 9, border: "none", background: "#166534", color: "white", fontWeight: 800, fontSize: 13, cursor: ok && !saving ? "pointer" : "default", opacity: ok && !saving ? 1 : 0.5, fontFamily: "inherit" }}>{saving ? "Saving…" : "Save"}</button>
+        </div>
       </div>
     </div>
   );

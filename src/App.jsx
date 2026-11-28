@@ -14,7 +14,7 @@ import ExplainShortModal from "./components/StockShortModal";
 import SaleLinkInput, { saleDateIso } from "./components/SaleLinkInput";
 import EditStockEntryModal from "./components/EditStockEntryModal";
 import SaleQuickView from "./components/SaleQuickView";
-import { ReturnCheckModal, ExplainMissingReturnModal } from "./components/ReturnedStockModals";
+import { ReturnCheckModal, ExplainMissingReturnModal, VerifyStockModal } from "./components/ReturnedStockModals";
 import { setDespatchOverrides } from "./despatchMessage";
 import ReturnBrief from "./components/ReturnBrief";
 import Rosie, { rosieOutfitFor, OUTFITS, OUTFIT_LABELS } from "./components/Rosie";
@@ -59,7 +59,7 @@ import { dbLoadSales, dbSaveSale, dbDeleteSale, dbSaveCustomer, dbLoadCustomers,
   dbLoadAuditDismissals, dbDismissAuditFinding,
   dbLoadAttendanceRecords, dbClockIn, dbClockOut, dbSetAttendanceRecord,
   dbLoadAttendanceHolidays, dbAddAttendanceHoliday, dbRemoveAttendanceHoliday,
-  dbLoadInventoryItems, dbAddInventoryItem, dbUpdateInventoryItem, dbDeleteInventoryItem, dbLoadInventoryMovements, dbAddInventoryMovement, dbLoadStockChecks, dbAddStockCheck, dbLoadStockShortages, dbAddStockShortage, dbCancelStockShortage, dbExplainStockShortage, dbExplainCorrection, dbUpdateInventoryMovement, dbLoadPriceOverrides, dbLoadDespatchSections, dbLoadReturnStockRequests, dbAddReturnStockRequests, dbCancelReturnStockRequest, dbExplainReturnStockRequest, dbDeleteInventoryMovement, dbResetInventoryItems, dbSetInventoryItemOrder,
+  dbLoadInventoryItems, dbAddInventoryItem, dbUpdateInventoryItem, dbDeleteInventoryItem, dbLoadInventoryMovements, dbAddInventoryMovement, dbLoadStockChecks, dbAddStockCheck, dbLoadStockShortages, dbAddStockShortage, dbCancelStockShortage, dbExplainStockShortage, dbExplainCorrection, dbUpdateInventoryMovement, dbLoadPriceOverrides, dbLoadDespatchSections, dbLoadReturnStockRequests, dbAddReturnStockRequests, dbCancelReturnStockRequest, dbExplainReturnStockRequest, dbVerifyReturnsStock, dbDeleteInventoryMovement, dbResetInventoryItems, dbSetInventoryItemOrder,
   dbLoadUpfrontRefunds, dbAddUpfrontRefund, dbDeleteUpfrontRefund,
   dbLoadGiftVouchers, dbAddGiftVoucher, dbUpdateGiftVoucher, dbDeleteGiftVoucher,
   dbLoadStaffSalaries, dbSaveStaffSalary, dbLoadStaffPositions, dbSaveStaffPosition, dbLoadCarryForward, dbUpdateCarryForward,
@@ -2962,6 +2962,18 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
   const daysSince = d => { if(!d) return null; const t=new Date(d).getTime(); return isNaN(t)?null:Math.max(0,Math.floor((Date.now()-t)/86400000)); };
   const [checkOpen,setCheckOpen]=React.useState(false);
   const [explainReq,setExplainReq]=React.useState(null);
+  const [verifyRet,setVerifyRet]=React.useState(null);   // returned item being verified as seen in stock
+  const VERIFY_STALE_DAYS = 30;
+  const verifyStock = async (list, date) => {
+    if (!list.length) return true;
+    const res = await dbVerifyReturnsStock(list.map(r=>r.id), date, whoUser);
+    if (res && res.error) { showAlert("Couldn't save: "+res.error); return false; }
+    const ids = new Set(list.map(r=>r.id));
+    setReturns(prev => prev.map(r => ids.has(r.id) ? { ...r, stockVerifiedAt:date, stockVerifiedBy:whoUser } : r));
+    return true;
+  };
+  const pendingInOfficeCount = sorted.filter(r => inOffice(r) && pendingByReturn[r.id]).length;
+  const notVerifiedCount = sorted.filter(r => inOffice(r) && !pendingByReturn[r.id] && (!r.stockVerifiedAt || (daysSince(r.stockVerifiedAt)||0) > VERIFY_STALE_DAYS)).length;
   const askStaff = async (list) => {
     const res = await dbAddReturnStockRequests(shopId, list.map(r=>({returnId:r.id,itemName:r.item,customer:r.customer})), whoUser);
     if (res && res.error) { showAlert("Couldn't save: "+res.error); return false; }
@@ -3017,7 +3029,7 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
         <td>${(r.customer||"—").toUpperCase()}</td>
         <td>${(r.item||"—").toUpperCase()}</td>
         <td>${getSaleDate(r)?fmtDate(getSaleDate(r)):"—"}</td>
-        <td>${STOCK_STATUS_OPTIONS.find(s=>s.key===r.stockStatus)?.label||"In Office"}</td>
+        <td>${STOCK_STATUS_OPTIONS.find(s=>s.key===r.stockStatus)?.label||"In Office"}${(r.stockStatus||"in_office")==="in_office"?(r.stockVerifiedAt?"<br><span style=\"color:#166534\">✓ verified "+fmtDate(r.stockVerifiedAt)+"</span>":"<br><span style=\"color:#b45309\">not verified</span>"):""}</td>
         <td>${r.stockStatus==="resold" ? `${r.resoldTo||"—"}${r.resoldDate?" · "+fmtDate(r.resoldDate):""}` : "—"}</td>
         <td>${r.staffNotes||"—"}</td>
       </tr>`).join("");
@@ -3042,7 +3054,8 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
   return (
     <div>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
-        <div style={{fontSize:12,color:"#64748b"}}>{sorted.length} returned item{sorted.length!==1?"s":""} · Total refunded: <strong style={{color:"#0f172a"}}>₹{totalRefunded.toLocaleString("en-IN")}</strong></div>
+        <div style={{fontSize:12,color:"#64748b"}}>{sorted.length} returned item{sorted.length!==1?"s":""} · Total refunded: <strong style={{color:"#0f172a"}}>₹{totalRefunded.toLocaleString("en-IN")}</strong>
+          {inOfficeCount>0 && <> · <span style={{color:notVerifiedCount||pendingInOfficeCount?"#b45309":"#166534",fontWeight:700}}>{notVerifiedCount?notVerifiedCount+" of "+inOfficeCount+" in office not verified in the last "+VERIFY_STALE_DAYS+" days":(pendingInOfficeCount?(inOfficeCount-pendingInOfficeCount)+" verified ✓ · "+pendingInOfficeCount+" not found":"all "+inOfficeCount+" in office verified ✓")}</span></>}</div>
         <div style={{display:"flex",gap:8,flexWrap:"wrap",justifyContent:"flex-end"}}>
           {isAdminUser && (
             <button onClick={()=>setCheckOpen(true)} title="Physically check the returned items in the office and ask staff to explain any that are missing"
@@ -3127,6 +3140,19 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
                         title="Not in the office? Ask staff to explain"
                         style={{marginTop:4,padding:"2px 8px",borderRadius:999,border:"1px dashed #cbd5e1",background:"transparent",color:"#94a3b8",fontWeight:700,fontSize:10,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>🚩 Not found?</button>
                     )}
+                    {!pend && inOffice(r) && (()=>{
+                      const vAge = r.stockVerifiedAt ? daysSince(r.stockVerifiedAt) : null;
+                      const stale = vAge===null || vAge>VERIFY_STALE_DAYS;
+                      return (
+                        <div style={{marginTop:5,display:"flex",flexDirection:"column",alignItems:"flex-start",gap:3}}>
+                          <span style={{fontSize:10.5,fontWeight:700,color:stale?"#b45309":"#166534"}}>
+                            {r.stockVerifiedAt ? "✓ Verified "+fmtDate(r.stockVerifiedAt)+(r.stockVerifiedBy?" · "+r.stockVerifiedBy:"")+(stale?" · "+vAge+" days ago":"") : "Not verified yet"}
+                          </span>
+                          <button onClick={()=>setVerifyRet(r)} title="I saw this item in the office — save today's date (or another date)"
+                            style={{padding:"2px 9px",borderRadius:999,border:"1px solid #bbf7d0",background:"#f0fdf4",color:"#166534",fontWeight:800,fontSize:10,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>✓ Verify in stock</button>
+                        </div>
+                      );
+                    })()}
                   </td>
                   <td style={cellStyle}>
                     {r.stockStatus==="resold" ? (
@@ -3154,7 +3180,18 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
       </div>
       {checkOpen && (
         <ReturnCheckModal rows={relevant.filter(inOffice)} askedIds={pendingReqs.map(x=>x.returnId)} onClose={()=>setCheckOpen(false)}
-          onSubmit={async(list)=>{ if(await askStaff(list)) { setCheckOpen(false); showAlert(list.length+" item"+(list.length!==1?"s":"")+" sent to staff to explain. They will see it here, on the Stock page and from Rosie."); } }} />
+          onSubmit={async(list,present,date)=>{
+            const okV = await verifyStock(present, date);
+            const okA = list.length ? await askStaff(list) : true;
+            if (okV && okA) {
+              setCheckOpen(false);
+              showAlert((present.length?present.length+" item"+(present.length!==1?"s":"")+" verified in stock on "+fmtDate(date)+".":"")+(list.length?"\n"+list.length+" item"+(list.length!==1?"s":"")+" sent to staff to explain. They will see it here, on the Stock page and from Rosie.":""));
+            }
+          }} />
+      )}
+      {verifyRet && (
+        <VerifyStockModal title={(verifyRet.item||"Item")+" — "+(verifyRet.customer||"")} who={whoUser} onClose={()=>setVerifyRet(null)}
+          onSave={async(date)=>{ if(await verifyStock([verifyRet],date)) setVerifyRet(null); }} />
       )}
       {saleViewRet && (
         <SaleQuickView movement={{customer:saleViewRet.resoldTo,saleId:saleViewRet.resoldSaleId,date:saleViewRet.resoldDate||"",type:"sale",qty:1}} itemName={saleViewRet.item||""} sales={sales||[]} shop={shop}
