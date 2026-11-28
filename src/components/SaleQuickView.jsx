@@ -51,7 +51,7 @@ const Card = ({ title, children, style }) => (
   </div>
 );
 
-export default function SaleQuickView({ movement, itemName = "", sales = [], shop = {}, onClose, onEdit }) {
+export default function SaleQuickView({ movement, itemName = "", sales = [], shop = {}, onClose, onEdit, subject = "stock entry", entryNote = "" }) {
   const accent = shop.accent || "#be185d";
   const sym = shop.symbol || "₹";
   const money = (n) => sym + (Number(n) || 0).toLocaleString(sym === "₹" ? "en-IN" : "en-GB", { maximumFractionDigits: 2 });
@@ -97,7 +97,7 @@ export default function SaleQuickView({ movement, itemName = "", sales = [], sho
         <div style={{ flexShrink: 0, padding: "16px 18px 14px", background: "linear-gradient(135deg," + accent + " 0%," + accent + "cc 100%)", color: "white" }}>
           <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
             <div style={{ minWidth: 0, flex: 1 }}>
-              <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.85 }}>Sale behind this stock entry</div>
+              <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", opacity: 0.85 }}>Sale behind this {subject}</div>
               <div style={{ fontSize: 19, fontWeight: 800, marginTop: 2, textTransform: "uppercase", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{sale ? sale.customer : (movement.customer || "—")}</div>
               {sale && <div style={{ fontSize: 12, opacity: 0.92, marginTop: 3, fontFamily: ARIAL }}>{sale.id} · {dayText(sale.date)}</div>}
             </div>
@@ -119,12 +119,12 @@ export default function SaleQuickView({ movement, itemName = "", sales = [], sho
           <div style={{ fontSize: 11.5, lineHeight: 1.45, padding: "8px 11px", borderRadius: 10, marginBottom: 12,
             background: linked ? "#f0fdf4" : "#fffbeb", border: "1px solid " + (linked ? "#bbf7d0" : "#fde68a"), color: linked ? "#166534" : "#92400e" }}>
             {linked
-              ? <>🔗 This stock entry is <b>linked</b> to this sale.</>
+              ? <>🔗 This {subject} is <b>linked</b> to this sale.</>
               : sale
-                ? <>Found by customer name — this stock entry isn't linked to an invoice{candidates.length > 1 ? <>, and <b>{candidates.length} sales</b> match "{movement.customer}". Pick the right one below.</> : "."}</>
-                : <>No sale found for "<b>{movement.customer || "—"}</b>" — this entry has no linked invoice{movement.customer ? " and the name doesn't match any sale" : ""}.</>}
+                ? <>Found by customer name — this {subject} isn't linked to an invoice{candidates.length > 1 ? <>, and <b>{candidates.length} sales</b> match "{movement.customer}". Pick the right one below.</> : "."}</>
+                : <>No sale found for "<b>{movement.customer || "—"}</b>" — this {subject} has no linked invoice{movement.customer ? " and the name doesn't match any sale" : ""}.</>}
             <div style={{ marginTop: 3, color: "#64748b" }}>
-              Stock entry: <b>{movement.type === "restock" ? "Added" : "Sold"} {Number(movement.qty) || 0}</b>{itemName ? " · " + itemName.toUpperCase() : ""} · {dayText(movement.date)}
+              {entryNote ? entryNote : <>Stock entry: <b>{movement.type === "restock" ? "Added" : "Sold"} {Number(movement.qty) || 0}</b>{itemName ? " · " + itemName.toUpperCase() : ""} · {dayText(movement.date)}</>}
             </div>
           </div>
 

@@ -1,4 +1,5 @@
 import React from "react";
+import SaleLinkInput, { saleDateIso } from "./SaleLinkInput";
 
 /* Returned Stock — physical check + explanation.
    ReturnCheckModal: the admin ticks the returned items he could NOT find in the office → staff are asked to explain each one.
@@ -77,10 +78,11 @@ const OUTCOMES = [
   { id: "lost",   label: "Lost / damaged / cannot find", who: "Details (optional)", needWho: false },
 ];
 
-export function ExplainMissingReturnModal({ request, ret, who = "", isAdmin = false, onClose, onSave, onFound }) {
+export function ExplainMissingReturnModal({ request, ret, who = "", isAdmin = false, sales = [], onClose, onSave, onFound }) {
   const today = new Date().toISOString().slice(0, 10);
   const [outcome, setOutcome] = React.useState("resold");
   const [name, setName] = React.useState("");
+  const [saleId, setSaleId] = React.useState("");   // the sale it was resold in (when "Resold to a customer" and one is picked)
   const [date, setDate] = React.useState(today);
   const [staff, setStaff] = React.useState(who);
   const [note, setNote] = React.useState("");
@@ -90,7 +92,7 @@ export function ExplainMissingReturnModal({ request, ret, who = "", isAdmin = fa
   const save = async () => {
     if (!canSave || saving) return;
     setSaving(true);
-    await onSave({ outcome, who: name.trim(), happenedOn: date, explanation: note.trim(), by: staff.trim() });
+    await onSave({ outcome, who: name.trim(), happenedOn: date, explanation: note.trim(), by: staff.trim(), saleId: outcome === "resold" ? saleId : "" });
     setSaving(false);
   };
   return (
@@ -104,14 +106,17 @@ export function ExplainMissingReturnModal({ request, ret, who = "", isAdmin = fa
         </div>
         <div style={{ marginBottom: 12 }}>
           <label style={lbl}>What happened</label>
-          <select value={outcome} onChange={e => setOutcome(e.target.value)} style={inp}>
+          <select value={outcome} onChange={e => { setOutcome(e.target.value); setSaleId(""); }} style={inp}>
             {OUTCOMES.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
           </select>
         </div>
         <div style={{ display: "flex", gap: 10, marginBottom: 12 }}>
           <div style={{ flex: 1.3 }}>
             <label style={lbl}>{O.who}</label>
-            <input value={name} onChange={e => setName(e.target.value)} placeholder={O.needWho ? "Name" : ""} style={inp} />
+            {outcome === "resold"
+              ? <SaleLinkInput sales={sales} value={name} onChange={setName} linkedId={saleId} style={inp} placeholder="Name — type to find the sale"
+                  onPick={x => { setSaleId(x ? x.id : ""); const d = x ? saleDateIso(x.date) : ""; if (d && d <= today) setDate(d); }} />
+              : <input value={name} onChange={e => setName(e.target.value)} placeholder={O.needWho ? "Name" : ""} style={inp} />}
           </div>
           <div style={{ flex: 1 }}>
             <label style={lbl}>Date</label>

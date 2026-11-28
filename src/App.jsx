@@ -2898,11 +2898,41 @@ const STOCK_STATUS_OPTIONS=[
   {key:"missing",     label:"Missing / Lost", color:"#b91c1c", bg:"#fef2f2"},
 ];
 
+/* ── ResoldToCell: who bought a resold returned item. Typing a name suggests matching sales — picking one links the item to that
+   sale (and fills the date); once linked, the name is a button that opens the sale's details in the side card. ── */
+const ResoldToCell = ({ r, sales, inputStyle, onSave, onOpenSale }) => {
+  const [name,setName]=React.useState(r.resoldTo||"");
+  const [relink,setRelink]=React.useState(false);
+  React.useEffect(()=>{ setName(r.resoldTo||""); },[r.resoldTo]);
+  const linked = !!r.resoldSaleId && !relink;
+  if (linked) {
+    return (
+      <div style={{display:"flex",alignItems:"center",gap:6,flexWrap:"wrap"}}>
+        <button onClick={onOpenSale} title="Open this sale's details"
+          style={{border:"none",background:"transparent",padding:0,font:"inherit",fontSize:12,fontWeight:700,color:"#7c3aed",cursor:"pointer",textDecoration:"underline dotted",textUnderlineOffset:2,textTransform:"uppercase",textAlign:"left"}}>
+          {r.resoldTo||r.resoldSaleId} ↗
+        </button>
+        <span style={{fontSize:10,fontWeight:700,color:"#166534",background:"#f0fdf4",border:"1px solid #bbf7d0",borderRadius:999,padding:"1px 7px",fontFamily:"DM Mono,monospace"}}>🔗 {r.resoldSaleId}</span>
+        <button onClick={()=>setRelink(true)} title="Change or remove the link"
+          style={{border:"none",background:"transparent",color:"#94a3b8",cursor:"pointer",fontSize:11,padding:0,fontFamily:"inherit"}}>✎</button>
+      </div>
+    );
+  }
+  return (
+    <div onBlur={()=>{ if (relink) { onSave({resoldTo:name,resoldSaleId:""}); setRelink(false); } else if (name!==(r.resoldTo||"")) onSave({resoldTo:name}); }}>
+      <SaleLinkInput sales={sales} value={name} onChange={setName} linkedId="" placeholder="Who bought it — type to find the sale"
+        style={{...inputStyle,fontWeight:600,color:"#7c3aed",border:"1px solid #e2e8f0"}} autoFocus={relink}
+        onPick={s=>{ if(!s) return; const d=saleDateIso(s.date); const today=new Date().toISOString().slice(0,10);
+          onSave({resoldTo:s.customer||name,resoldSaleId:s.id,...(d&&d<=today?{resoldDate:d}:{})}); setRelink(false); }} />
+    </div>
+  );
+};
+
 /* ── ReturnedStockList: an excel-style, all-fields-visible table pulling
    from every return that's actually come back (Received/Exchanged/
    Refunded/Return-Exchange) — item, refund amount + date, customer,
    current stock status, and remarks, each editable inline. ──────────── */
-const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, user, requests = [], reloadRequests = null, onOpenStockSheet = null }) => {
+const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = {}, user, requests = [], reloadRequests = null, onEditSale = null }) => {
   const fmtDate=d=>{if(!d)return"—";try{const dt=new Date(d);return `${String(dt.getDate()).padStart(2,"0")}/${String(dt.getMonth()+1).padStart(2,"0")}/${String(dt.getFullYear()).slice(-2)}`;}catch{return d;}};
   const getSaleDate = (ret) => {
     if (!ret.saleId) return "";
@@ -2947,7 +2977,7 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, user, r
       const line = "Not found in stock check — "+label+(f.who?": "+f.who:"")+" ("+f.happenedOn+", explained by "+f.by+")"+(f.explanation?" — "+f.explanation:"");
       const upd = { ...ret, staffNotes:[ret.staffNotes,line].filter(Boolean).join(" | "),
         stockStatus: f.outcome==="resold" ? "resold" : f.outcome==="handed" ? "handed_over" : "missing",
-        ...(f.outcome==="resold" ? { resoldTo:f.who, resoldDate:f.happenedOn } : {}) };
+        ...(f.outcome==="resold" ? { resoldTo:f.who, resoldDate:f.happenedOn, resoldSaleId:f.saleId||"" } : {}) };
       setReturns(prev => prev.map(r => r.id===ret.id ? upd : r));
       await dbSaveReturn(upd);
     }
@@ -2966,6 +2996,14 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, user, r
     setReturns(prev => prev.map(r => r.id===ret.id ? updated : r));
     await dbSaveReturn(updated);
   };
+
+  // Several fields at once (used when a Resold item is linked to its sale: name + sale + date together)
+  const saveFields = async (ret, patch) => {
+    const updated = { ...ret, ...patch };
+    setReturns(prev => prev.map(r => r.id===ret.id ? updated : r));
+    await dbSaveReturn(updated);
+  };
+  const [saleViewRet,setSaleViewRet]=React.useState(null);   // resold return whose sale is open in the side card
 
   const totalRefunded = sorted.reduce((a,r)=>a+(Number(r.refundAmount)||0),0);
 
@@ -3092,11 +3130,9 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, user, r
                   </td>
                   <td style={cellStyle}>
                     {r.stockStatus==="resold" ? (
-                      <div style={{display:"flex",flexDirection:"column",gap:2,minWidth:130}}>
-                        <input defaultValue={r.resoldTo||""} placeholder="Who bought it"
-                          onBlur={e=>saveField(r,"resoldTo",e.target.value)}
-                          style={{...inputStyle,fontWeight:600,color:"#7c3aed"}} onFocus={e=>e.target.style.border="1px solid #e2e8f0"}/>
-                        <input type="date" defaultValue={r.resoldDate||""}
+                      <div style={{display:"flex",flexDirection:"column",gap:2,minWidth:150}}>
+                        <ResoldToCell r={r} sales={sales} inputStyle={inputStyle} onSave={(patch)=>saveFields(r,patch)} onOpenSale={()=>setSaleViewRet(r)} />
+                        <input key={r.resoldDate||"none"} type="date" defaultValue={r.resoldDate||""}
                           onBlur={e=>saveField(r,"resoldDate",e.target.value)}
                           style={{...inputStyle,fontSize:11,color:"#94a3b8"}} onFocus={e=>e.target.style.border="1px solid #e2e8f0"}/>
                       </div>
@@ -3120,8 +3156,13 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, user, r
         <ReturnCheckModal rows={relevant.filter(inOffice)} askedIds={pendingReqs.map(x=>x.returnId)} onClose={()=>setCheckOpen(false)}
           onSubmit={async(list)=>{ if(await askStaff(list)) { setCheckOpen(false); showAlert(list.length+" item"+(list.length!==1?"s":"")+" sent to staff to explain. They will see it here, on the Stock page and from Rosie."); } }} />
       )}
+      {saleViewRet && (
+        <SaleQuickView movement={{customer:saleViewRet.resoldTo,saleId:saleViewRet.resoldSaleId,date:saleViewRet.resoldDate||"",type:"sale",qty:1}} itemName={saleViewRet.item||""} sales={sales||[]} shop={shop}
+          subject="returned item" entryNote={"Returned item resold · "+String(saleViewRet.item||"").toUpperCase()+(saleViewRet.resoldDate?" · "+fmtDate(saleViewRet.resoldDate):"")}
+          onClose={()=>setSaleViewRet(null)} onEdit={onEditSale?(sale)=>onEditSale(sale):null} />
+      )}
       {explainReq && (
-        <ExplainMissingReturnModal request={explainReq} ret={(returns||[]).find(r=>r.id===explainReq.returnId)} who={whoUser} isAdmin={isAdminUser}
+        <ExplainMissingReturnModal request={explainReq} ret={(returns||[]).find(r=>r.id===explainReq.returnId)} who={whoUser} isAdmin={isAdminUser} sales={sales||[]}
           onClose={()=>setExplainReq(null)} onSave={explainSave} onFound={isAdminUser?explainFound:null} />
       )}
     </div>
@@ -13310,7 +13351,7 @@ const InventoryPage = ({ shopId, shop, user, sales, returns=[], setReturns, onEd
             placeholder="Search item or customer…"
             style={{padding:"8px 14px",borderRadius:10,border:"1px solid #e2e8f0",fontSize:13,fontFamily:"inherit",outline:"none",width:220}}/>
         </div>
-        <ReturnedStockList returns={returns} setReturns={setReturns} search={returnedStockSearch} sales={sales||[]} shopId={shopId} user={user} requests={retReqs||[]} reloadRequests={loadRetReqs} />
+        <ReturnedStockList returns={returns} setReturns={setReturns} search={returnedStockSearch} sales={sales||[]} shopId={shopId} shop={shop} user={user} requests={retReqs||[]} reloadRequests={loadRetReqs} onEditSale={onEditSale} />
       </div>
     );
   }

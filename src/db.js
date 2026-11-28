@@ -819,7 +819,7 @@ export const dbNextReturnId = async () => {
   return `RET-${year}-${String(num + 1).padStart(4, '0')}`;
 };
 
-export const dbSaveReturn = async (ret) => {
+const _dbSaveReturnCore = async (ret) => {
   if (!sb) return false;
   const basePayload = {
     id:                     ret.id,
@@ -880,6 +880,18 @@ export const dbSaveReturn = async (ret) => {
   return true;
 };
 
+
+/* Saves the return, then (separately, so a missing column can never block the save) the sale a resold return was linked to
+   (returns.resold_sale_id — run returns_resold_sale.sql once). */
+export const dbSaveReturn = async (ret) => {
+  const ok = await _dbSaveReturnCore(ret);
+  if (ok && sb && (ret.resoldSaleId || ret.stockStatus === 'resold')) {
+    const { error } = await sb.from('returns').update({ resold_sale_id: ret.resoldSaleId || '' }).eq('id', ret.id);
+    if (error) console.warn('Could not save the resold-sale link (run returns_resold_sale.sql?):', error.message);
+  }
+  return ok;
+};
+
 export const dbLoadReturns = async (shopId) => {
   if (!sb) return [];
   const q = shopId
@@ -920,6 +932,7 @@ export const dbLoadReturns = async (shopId) => {
     exchangeSaleId:       r.exchange_sale_id || '',
     exchangeTrackingNo:   r.exchange_tracking_no || '',
     requestedResolution:  r.requested_resolution || '',
+    resoldSaleId:         r.resold_sale_id || '',
   }));
 };
 
