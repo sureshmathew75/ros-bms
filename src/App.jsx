@@ -3012,6 +3012,19 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
     setExplainReq(null);
     if (reloadRequests) await reloadRequests();
   };
+  // Admin: "it has been found in the office" — closes the open stock-check request, keeps/puts the item In Office and marks it verified today.
+  const markFound = async (row, req) => {
+    const d = new Date(), today = d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+    if (!(await showConfirm("Mark as found in the office?\n\n"+(row.item||"Item")+" — "+(row.customer||"")+"\n\nThe item stays In Office, is marked verified today, and the 'not found' request is closed."))) return;
+    const res = await dbCancelReturnStockRequest(req.id);
+    if (res && res.error) { showAlert("Couldn't save: "+res.error); return; }
+    const note = "Found in the office on "+fmtDate(today)+(whoUser?" (marked by "+whoUser+")":"");
+    const upd = applyRowChange(row, { stockStatus:"in_office", stockVerifiedAt:today, stockVerifiedBy:whoUser,
+      staffNotes:[row.staffNotes,note].filter(Boolean).join(" | ") });
+    setReturns(prev => prev.map(r => r.id===upd.id ? upd : r));
+    await persist(upd);
+    if (reloadRequests) await reloadRequests();
+  };
   const explainFound = async () => {
     const res = await dbCancelReturnStockRequest(explainReq.id);
     if (res && res.error) { showAlert("Couldn't save: "+res.error); return; }
@@ -3179,8 +3192,14 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
                       {STOCK_STATUS_OPTIONS.map(s=>(<option key={s.key} value={s.key}>{s.label}</option>))}
                     </select>
                     {pend && (
-                      <button onClick={()=>setExplainReq(pend)} title="This item was not found in a stock check — explain what happened"
-                        style={{marginTop:4,padding:"3px 9px",borderRadius:999,border:"1px solid #fecaca",background:"#fee2e2",color:"#b91c1c",fontWeight:800,fontSize:10.5,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>⚠ Not found · Explain</button>
+                      <div style={{marginTop:4,display:"flex",alignItems:"center",gap:5,flexWrap:"nowrap",whiteSpace:"nowrap"}}>
+                        <button onClick={()=>setExplainReq(pend)} title="This item was not found in a stock check — explain what happened"
+                          style={{padding:"3px 9px",borderRadius:999,border:"1px solid #fecaca",background:"#fee2e2",color:"#b91c1c",fontWeight:800,fontSize:10.5,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>⚠ Not found · Explain</button>
+                        {isAdminUser && (
+                          <button onClick={()=>markFound(r,pend)} title="The item has been found in the office — close the request and mark it verified today"
+                            style={{padding:"3px 9px",borderRadius:999,border:"1px solid #bbf7d0",background:"#f0fdf4",color:"#166534",fontWeight:800,fontSize:10.5,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>✓ Found in office</button>
+                        )}
+                      </div>
                     )}
                     {!pend && inOffice(r) && (()=>{
                       // Not found? · Verify · Verified date — one compact line so the row stays short
