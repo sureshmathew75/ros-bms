@@ -10072,6 +10072,7 @@ return(
             return(
               <SalesPanel
                 Badge={Badge}
+                returns={returns}
                 customers={customers}
                 filtSales={filtSales}
                 fmt={fmt}
