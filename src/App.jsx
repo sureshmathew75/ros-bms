@@ -3059,6 +3059,8 @@ const ReturnedStockList = ({ returns, setReturns, search, sales, shopId, shop = 
   // How the return was closed: "Refunded · date", "Exchanged · date" (both for Refund/Exchange). Same for every item of the return.
   const closeInfo = (r) => {
     const ret = r._ret || r, out = [];
+    // refund already paid but the exchange is still pending (case not closed yet)
+    if (ret.status==="RETURN_RECEIVED" && ret.refundDate && Number(ret.refundAmount)>0) return [{ label:"Refunded", date:ret.refundDate, color:"#6d28d9" }, { label:"Exchange pending", date:"", color:"#b45309" }];
     if (ret.status==="REFUNDED" || ret.status==="EXCHANGE_REFUND") out.push({ label:"Refunded", date:ret.refundDate, color:"#6d28d9" });
     if (ret.status==="EXCHANGED" || ret.status==="EXCHANGE_REFUND") out.push({ label:"Exchanged", date:ret.exchangeDate, color:"#a21caf" });
     return out;
@@ -4206,6 +4208,97 @@ const LinkedOrderStrip=({sale,allSales,shop,onOpen})=>{
   );
 };
 
+/* ── ExchangeRefundSettle: the "Exchange + Balance Refund" calculator on a Received return. Three plain steps:
+   what the customer paid (all linked transactions) − the new item = refund due; record that the refund has been PAID (date, method,
+   who) without closing the case; the case is closed later, when the exchange item is despatched. The amount field keeps the id
+   "pricediff-<return id>" because the Mark button below reads it. ─────────────────────────────────────────────────────────── */
+const ExchangeRefundSettle=({ret,paid,paidCount,pickedPrice,pickedName,symbol,onRecord,onUndo})=>{
+  const sym=symbol||"₹";
+  const money=n=>sym+(Number(n)||0).toLocaleString(sym==="₹"?"en-IN":"en-GB",{maximumFractionDigits:2});
+  const dm=d=>{if(!d)return"";const t=new Date(d);return isNaN(t)?String(d):String(t.getDate()).padStart(2,"0")+"/"+String(t.getMonth()+1).padStart(2,"0")+"/"+String(t.getFullYear()).slice(-2);};
+  const now=new Date(), todayIso=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");
+  const [manPaid,setManPaid]=React.useState("");
+  const [manName,setManName]=React.useState("");
+  const [manPrice,setManPrice]=React.useState("");
+  const [amt,setAmt]=React.useState(null);   // null = follow the calculation
+  const [method,setMethod]=React.useState(ret.refundMethod||"");
+  const [to,setTo]=React.useState(ret.refundToName||"");
+  const [date,setDate]=React.useState(todayIso);
+  const [busy,setBusy]=React.useState(false);
+  const paidVal=paid!=null?paid:(Number(manPaid)||0);
+  const price=pickedPrice!=null?pickedPrice:(Number(manPrice)||0);
+  const name=(pickedName||manName||"").trim();
+  const suggested=Math.max(0,paidVal-price);
+  const amount=amt===null?suggested:(Number(amt)||0);
+  const done=ret.status==="RETURN_RECEIVED"&&!!ret.refundDate&&Number(ret.refundAmount)>0;
+  const lbl={fontSize:10,fontWeight:800,color:"#9a3412",textTransform:"uppercase",letterSpacing:"0.06em",marginBottom:5};
+  const fin={padding:"6px 8px",borderRadius:7,border:"1px solid #fed7aa",fontSize:12,fontFamily:"inherit",boxSizing:"border-box",background:"white",color:"#0f172a"};
+  const row={display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,fontSize:12.5,color:"#374151",padding:"3px 0"};
+
+  if(done) return(
+    <div style={{marginTop:10,paddingTop:10,borderTop:"1px dashed #fed7aa"}}>
+      <div style={{padding:"10px 12px",borderRadius:9,background:"#f0fdf4",border:"1px solid #bbf7d0"}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap"}}>
+          <span style={{fontSize:13,fontWeight:800,color:"#166534"}}>✓ Refund paid · {money(ret.refundAmount)}</span>
+          <button type="button" onClick={onUndo} style={{border:"none",background:"none",color:"#64748b",fontSize:11,textDecoration:"underline",cursor:"pointer",fontFamily:"inherit"}}>Change</button>
+        </div>
+        <div style={{fontSize:11.5,color:"#166534",marginTop:2}}>{dm(ret.refundDate)}{ret.refundMethod?" · "+ret.refundMethod:""}{ret.refundToName?" · to "+ret.refundToName:""}</div>
+        <div style={{fontSize:11,color:"#92400e",marginTop:4,fontWeight:700}}>⏳ Exchange still pending — close the case below once the new item is despatched.</div>
+      </div>
+      <input type="hidden" id={"pricediff-"+ret.id} value={String(ret.refundAmount)} readOnly/>
+    </div>
+  );
+
+  return(
+    <div style={{marginTop:10,paddingTop:10,borderTop:"1px dashed #fed7aa"}}>
+      <div style={lbl}>① Work out the refund</div>
+      <div style={row}>
+        <span>Customer paid{paid!=null&&paidCount>1?" ("+paidCount+" transactions)":""}</span>
+        {paid!=null?<b style={{color:"#0f172a"}}>{money(paid)}</b>
+          :<span style={{display:"flex",alignItems:"center",fontWeight:700}}>{sym}<input type="number" value={manPaid} onChange={e=>setManPaid(e.target.value)} placeholder="0" style={{...fin,width:84,textAlign:"right",marginLeft:3}}/></span>}
+      </div>
+      <div style={row}>
+        <span style={{minWidth:0,flex:1}}>New item{pickedName?<span style={{color:"#94a3b8"}}> · {pickedName}</span>:""}</span>
+        {pickedPrice!=null?<b style={{color:"#0f172a"}}>− {money(pickedPrice)}</b>
+          :<span style={{display:"flex",alignItems:"center",fontWeight:700}}>− {sym}<input type="number" value={manPrice} onChange={e=>setManPrice(e.target.value)} placeholder="0" style={{...fin,width:84,textAlign:"right",marginLeft:3}}/></span>}
+      </div>
+      {pickedPrice==null&&(
+        <input value={manName} onChange={e=>setManName(e.target.value)} placeholder="New item name (if not picked from the price list above)" style={{...fin,width:"100%",marginTop:4}}/>
+      )}
+      <div style={{borderTop:"1px dashed #fdba74",margin:"7px 0 5px"}}/>
+      <div style={{...row,padding:0}}>
+        <span style={{fontSize:13,fontWeight:800,color:"#c2410c"}}>Refund to customer <span style={{fontSize:10,fontWeight:600,color:"#9a3412"}}>(no service charge)</span></span>
+        <span style={{display:"flex",alignItems:"center",fontSize:15,fontWeight:800,color:"#c2410c"}}>{sym}
+          <input id={"pricediff-"+ret.id} type="number" value={amt===null?String(suggested):amt} onChange={e=>setAmt(e.target.value)}
+            style={{...fin,width:96,textAlign:"right",marginLeft:3,fontWeight:800,fontSize:14,color:"#c2410c"}}/>
+        </span>
+      </div>
+      <div style={{...lbl,marginTop:12}}>② Refund already paid? Record it — the case stays open</div>
+      <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+        <select value={method} onChange={e=>setMethod(e.target.value)} style={{...fin,flex:"1 1 110px",color:method?"#0f172a":"#94a3b8"}}>
+          <option value="">Method…</option>
+          {["Cash","UPI","Bank Transfer","Card","Cheque","Other"].map(m=><option key={m} value={m}>{m}</option>)}
+        </select>
+        <input value={to} onChange={e=>setTo(e.target.value)} placeholder="Refunded to (optional)" style={{...fin,flex:"2 1 140px"}}/>
+        <input type="date" value={date} onChange={e=>setDate(e.target.value)} style={{...fin,flex:"1 1 130px"}}/>
+      </div>
+      <div style={{display:"flex",justifyContent:"flex-end",marginTop:7}}>
+        <button type="button" disabled={busy||amount<=0}
+          onClick={async()=>{
+            if(!(await showConfirm("Record refund of "+money(amount)+" paid on "+dm(date)+(method?" via "+method:"")+"?\n\nThe case stays open — the exchange is still pending.")))return;
+            const note="Refund "+money(amount)+" paid "+dm(date)+(method?" via "+method:"")+(to.trim()?" to "+to.trim():"")+(price>0?" (order "+money(paidVal)+" − new item "+(name?name+" ":"")+money(price)+")":"")+" — exchange pending";
+            setBusy(true);
+            await onRecord({refundAmount:amount,refundDate:date,refundMethod:method,refundToName:to.trim(),note});
+            setBusy(false);
+          }}
+          style={{padding:"7px 14px",borderRadius:8,border:"none",background:amount>0?"#16a34a":"#d1d5db",color:"white",fontSize:12,fontWeight:700,cursor:amount>0?"pointer":"default",fontFamily:"inherit"}}>
+          💰 Record refund paid
+        </button>
+      </div>
+    </div>
+  );
+};
+
 const ReturnsPanel=({shopId,shop,returns,setReturns,user,messages,setMessages,onSyncSaleStatus,salesData={},pushDeleted})=>{
   const [filter,setFilter]=React.useState("ACTIVE");
   const [exPick,setExPick]=React.useState({}); // ROS India exchange item per return: {[retId]:{text,entry,line}}
@@ -4612,7 +4705,7 @@ Thank you for your cooperation.`,
                 // Despatch" field on the exchange card) instead of always
                 // overwriting it with today's date.
                 if(newStatus==="EXCHANGED") updates.exchangeDate=extraUpdates.exchangeDate||today;
-                if(newStatus==="EXCHANGE_REFUND"){ updates.refundDate=today; updates.exchangeDate=extraUpdates.exchangeDate||today; }
+                if(newStatus==="EXCHANGE_REFUND"){ updates.refundDate=ret.refundDate||today; updates.exchangeDate=extraUpdates.exchangeDate||today; }
                 const updated={...ret,...updates};
                 const ok=await dbSaveReturn(updated);
                 if(!ok){
@@ -4635,6 +4728,15 @@ Thank you for your cooperation.`,
               const linkedSale = ret.saleId ? allSales.find(s=>s.id===ret.saleId) : null;
               const setIntent=async newResolution=>{
                 const updated={...ret,resolution:newResolution};
+                setReturns(prev=>prev.map(r=>r.id===ret.id?updated:r));
+                const ok=await dbSaveReturn(updated);
+                if(!ok)showAlert("Couldn't save — please check your connection and try again.");
+              };
+              // Refund PAID but case still open (e.g. exchange item not made yet): saved on the return only — the sale's refund figure is
+              // synced later, when the case is closed with Mark Refund/Exchange.
+              const recordRefund=async(patch)=>{
+                const {note,...p}=patch;
+                const updated={...ret,...p,...(note?{staffNotes:[ret.staffNotes,note].filter(Boolean).join(" | ")}:{})};
                 setReturns(prev=>prev.map(r=>r.id===ret.id?updated:r));
                 const ok=await dbSaveReturn(updated);
                 if(!ok)showAlert("Couldn't save — please check your connection and try again.");
@@ -4762,6 +4864,11 @@ Thank you for your cooperation.`,
                             </span>
                           ) : null
                         )}
+                        {ret.status==="RETURN_RECEIVED" && ret.refundDate && Number(ret.refundAmount)>0 && (
+                          <span title={"Refund paid "+fmtShort(ret.refundDate)+" — exchange item still to be despatched"} style={{fontSize:10.5,fontWeight:800,padding:"3px 9px",borderRadius:999,whiteSpace:"nowrap",background:"#f0fdf4",border:"1px solid #bbf7d0",color:"#166534"}}>
+                            💰 ₹{Number(ret.refundAmount).toLocaleString("en-IN")} refunded · ⏳ exchange pending
+                          </span>
+                        )}
                         {/* Exchange in Progress cards get their own waiting-time
                             badge alongside the "Wants Exchange" pill above, so
                             a case that's been sitting a while stands out even
@@ -4858,6 +4965,11 @@ Thank you for your cooperation.`,
                       const tint=isBoth?{bg:"#fff7ed",border:"#fed7aa",accent:"#c2410c"}:{bg:"#fdf4ff",border:"#f5d0fe",accent:"#a21caf"};
                       const box={marginLeft:27,padding:"12px 14px",borderRadius:10,background:tint.bg,border:"1px solid "+tint.border};
                       const today=new Date().toISOString().slice(0,10);
+                      // price-list pick (ROS India) feeds the refund calculator below; the order total covers ALL linked transactions
+                      const pkx=exPick[ret.id];
+                      const prevx=(shopId==="ros-india"&&linkedSale&&pkx&&pkx.entry)?exchangeSaleUpdate(linkedSale,pkx.line||0,pkx.entry,shopId,{allowAdvance:!isBoth}):null;
+                      const gids=linkedSale?findInstalmentGroupIds(linkedSale,allSales):[];
+                      const orderPaid=linkedSale?(gids.length>1?allSales.filter(x=>gids.includes(x.id)).reduce((a,x)=>a+(Number(x.amount)||0),0):(Number(linkedSale.amount)||0)):null;
                       return(<>
                         <div style={sectionLabel}>Exchange{isBoth?" + Balance Refund":""}</div>
                         <div style={box} onClick={e=>e.stopPropagation()}>
@@ -4905,13 +5017,10 @@ Thank you for your cooperation.`,
                               style={{...finp,flex:1,minWidth:0}}/>
                           </div>
                           {isBoth && (
-                            <div style={{marginTop:10,paddingTop:10,borderTop:"1px dashed "+tint.border,display:"flex",alignItems:"center",justifyContent:"space-between",gap:8}}>
-                              <span style={{fontSize:11,color:"#7c2d12"}}>Price difference to refund<br/><span style={{fontSize:9.5,color:"#9a3412"}}>Exempt from the return service charge</span></span>
-                              <span style={{display:"flex",alignItems:"center",fontSize:13,fontWeight:700,color:"#0f172a"}}>₹
-                                <input id={"pricediff-"+ret.id} type="number" defaultValue={ret.refundAmount||""} placeholder="0"
-                                  style={{width:70,textAlign:"right",border:"none",background:"transparent",fontSize:13,fontWeight:700,color:"#0f172a",fontFamily:"inherit",padding:0,marginLeft:2}}/>
-                              </span>
-                            </div>
+                            <ExchangeRefundSettle ret={ret} paid={orderPaid} paidCount={gids.length||1}
+                              pickedPrice={prevx?Number(prevx.newLineTotal)||0:null} pickedName={prevx?prevx.newName:""} symbol={shop.symbol||"₹"}
+                              onRecord={recordRefund}
+                              onUndo={async()=>{ if(await showConfirm("Remove the recorded refund so it can be entered again?\n\nThis only clears the refund record on this case.")) await recordRefund({refundAmount:0,refundDate:"",note:"Refund record removed for correction"}); }}/>
                           )}
                         </div>
                         <div style={{marginLeft:27,marginTop:8,display:"flex",justifyContent:"flex-end"}}>
@@ -4928,7 +5037,7 @@ Thank you for your cooperation.`,
                               if(isBoth){
                                 const diffEl=document.getElementById('pricediff-'+ret.id);
                                 const diff=Number(diffEl?.value)||0;
-                                if(!(await showConfirm("Mark as Refund/Exchange — ₹"+diff.toLocaleString("en-IN")+" price difference refunded? This closes the case."+xMsg)))return;
+                                if(!(await showConfirm((ret.refundDate&&diff>0?"Refund of ₹"+diff.toLocaleString("en-IN")+" was already paid on "+fmtShort(ret.refundDate)+".\n\nMark the exchange as despatched and close the case?":"Mark as Refund/Exchange — ₹"+diff.toLocaleString("en-IN")+" price difference refunded? This closes the case.")+xMsg)))return;
                                 handleQuickAction("EXCHANGE_REFUND",{refundAmount:diff,exchangeTrackingNo:trackingNo,exchangeDate:despatchDate,...xExtra});
                               } else {
                                 if(!(await showConfirm("Mark as Exchanged? This closes the case."+xMsg)))return;
@@ -4936,7 +5045,7 @@ Thank you for your cooperation.`,
                               }
                             }} style={{padding:"7px 16px",borderRadius:8,border:"none",background:tint.accent,
                               color:"white",fontSize:12,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>
-                            {isBoth?"✓ Mark Refund/Exchange":"✓ Mark Exchanged"}
+                            {isBoth?(ret.refundDate&&Number(ret.refundAmount)>0?"✓ Exchange despatched — close case":"✓ Mark Refund/Exchange"):"✓ Mark Exchanged"}
                           </button>
                         </div>
                       </>);
