@@ -4139,6 +4139,73 @@ const IssueVoucherModal = ({ shopId, shop, allSales, allReturns, presetLink, onC
   );
 };
 
+/* ── LinkedOrderStrip: shown on a Returns card when the returned sale is one of several linked transactions of the same order
+   (Advance → Part → Final payments). One glance: how many transactions, total received (vs the deal total), every transaction as a
+   tap-able chip, and all the products of the order. Read-only — nothing is saved or changed. ─────────────────────────────────── */
+const orderProducts=(group)=>{
+  const map=new Map();
+  group.forEach(s=>{
+    const lines=(Array.isArray(s.saleLines)&&s.saleLines.length)
+      ? s.saleLines.map(l=>({name:String(l.name||"").trim(),qty:Number(l.qty)||1}))
+      : cleanItemTextFQ(s).split(/\s*(?:\n|,|;)\s*/).map(t=>{
+          const m=t.trim().match(/^(.*?)\s*(?:\(\s*[xX×]\s*(\d+)\s*\)?|×\s*(\d+))\s*$/);
+          return {name:(m?m[1]:t).trim(),qty:m?Number(m[2]||m[3])||1:1};
+        });
+    lines.filter(l=>l.name).forEach(l=>{
+      const k=l.name.toLowerCase().replace(/\s+/g," ");
+      const cur=map.get(k);
+      map.set(k,{name:cur?cur.name:l.name,qty:(cur?cur.qty:0)+l.qty});
+    });
+  });
+  return Array.from(map.values());
+};
+const LinkedOrderStrip=({sale,allSales,shop,onOpen})=>{
+  if(!sale) return null;
+  const ids=findInstalmentGroupIds(sale,allSales);
+  if(ids.length<2) return null;
+  const group=(allSales||[]).filter(x=>ids.includes(x.id)).sort((a,b)=>String(a.date||"").localeCompare(String(b.date||""))||tagPriorityG(a)-tagPriorityG(b)||String(a.id).localeCompare(String(b.id)));
+  if(group.length<2) return null;
+  const sym=(shop&&shop.symbol)||"₹", loc=sym==="₹"?"en-IN":"en-GB", accent=(shop&&shop.accent)||"#be185d";
+  const money=n=>sym+(Number(n)||0).toLocaleString(loc,{maximumFractionDigits:2});
+  const dm=d=>{if(!d)return"";const t=new Date(d);return isNaN(t)?String(d):String(t.getDate()).padStart(2,"0")+"/"+String(t.getMonth()+1).padStart(2,"0")+"/"+String(t.getFullYear()).slice(-2);};
+  const received=group.reduce((a,x)=>a+(Number(x.amount)||0),0);
+  const bal=getGroupBalanceInfo(ids,allSales);
+  const pct=bal&&bal.expectedTotal>0?Math.min(100,Math.round(received/bal.expectedTotal*100)):100;
+  const products=orderProducts(group);
+  const ROLE={ADVANCE:"Advance",PART:"Part",FINAL:"Final",FULL:"Payment"};
+  return(
+    <div onClick={e=>e.stopPropagation()} style={{marginTop:10,marginLeft:27,padding:"10px 12px",borderRadius:10,background:"#fffbeb",border:"1px solid #fde68a"}}>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap"}}>
+        <span style={{fontSize:11,fontWeight:800,color:"#92400e",textTransform:"uppercase",letterSpacing:"0.05em"}}>🔗 One order · {group.length} transactions · {products.length} product{products.length!==1?"s":""}</span>
+        <span style={{fontSize:13,fontWeight:800,color:"#0f172a"}}>{money(received)} <span style={{fontSize:10.5,fontWeight:600,color:"#92400e"}}>received{bal?" of "+money(bal.expectedTotal):""}</span></span>
+      </div>
+      <div style={{height:5,borderRadius:999,background:"#fde68a55",marginTop:7,overflow:"hidden"}}>
+        <div style={{width:pct+"%",height:"100%",borderRadius:999,background:bal&&bal.balance>0?"#f59e0b":"#16a34a"}}/>
+      </div>
+      {bal&&<div style={{marginTop:3,fontSize:10.5,fontWeight:700,color:bal.balance>0?"#b45309":"#166534"}}>{bal.balance>0?"Balance due "+money(bal.balance):bal.balance<0?"Paid "+money(-bal.balance)+" over the deal total":"Fully paid ✓"}</div>}
+      <div style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:8}}>
+        {group.map((x,i)=>{
+          const isThis=x.id===sale.id;
+          return(
+            <button key={x.id} type="button" onClick={()=>onOpen&&onOpen(x)} title={"Open "+x.id+" — "+(x.customer||"")}
+              style={{padding:"5px 10px",borderRadius:9,cursor:"pointer",fontFamily:"inherit",textAlign:"left",background:isThis?accent+"14":"white",border:"1.5px solid "+(isThis?accent:"#e5e7eb")}}>
+              <div style={{fontSize:10,fontWeight:800,color:isThis?accent:"#64748b",textTransform:"uppercase"}}>{i+1}. {ROLE[inferPaymentType(x)]||"Payment"}{isThis?" · ↩ returned":""}</div>
+              <div style={{fontSize:12,fontWeight:800,color:"#0f172a"}}>{money(x.amount)}</div>
+              <div style={{fontSize:10,color:"#94a3b8"}}>{x.id}{x.date?" · "+dm(x.date):""}</div>
+            </button>
+          );
+        })}
+      </div>
+      {products.length>0&&(
+        <div style={{marginTop:8,fontSize:11.5,color:"#475569",lineHeight:1.5}}>
+          <span style={{fontSize:10,fontWeight:800,color:"#94a3b8",textTransform:"uppercase",letterSpacing:"0.05em"}}>Products </span>
+          {products.map((pr,i)=>(<span key={i} style={{display:"inline-block",margin:"2px 5px 2px 0",padding:"1px 8px",borderRadius:999,background:"white",border:"1px solid #e5e7eb",fontWeight:600,textTransform:"uppercase",fontSize:10.5,color:"#0f172a"}}>{pr.name}{pr.qty>1?" ×"+pr.qty:""}</span>))}
+        </div>
+      )}
+    </div>
+  );
+};
+
 const ReturnsPanel=({shopId,shop,returns,setReturns,user,messages,setMessages,onSyncSaleStatus,salesData={},pushDeleted})=>{
   const [filter,setFilter]=React.useState("ACTIVE");
   const [exPick,setExPick]=React.useState({}); // ROS India exchange item per return: {[retId]:{text,entry,line}}
@@ -4200,6 +4267,7 @@ const ReturnsPanel=({shopId,shop,returns,setReturns,user,messages,setMessages,on
   const allSales=React.useMemo(()=>{
     return salesData?.[shopId] || [];
   },[salesData, shopId]);
+  const [txView,setTxView]=React.useState(null);   // a linked transaction opened from a card's "One order" strip
 
   const getDeliveryDate=(saleId)=>{
     const sale=allSales.find(s=>s.id===saleId);
@@ -4391,6 +4459,10 @@ Thank you for your cooperation.`,
 
   return(
     <div style={{padding:"0 0 40px"}}>
+      {txView && (
+        <SaleQuickView movement={{customer:txView.customer,saleId:txView.id,date:txView.date||"",type:"sale",qty:1}} itemName="" sales={allSales} shop={shop}
+          subject="transaction" entryNote="One of the linked transactions of this order" onClose={()=>setTxView(null)} onEdit={null} />
+      )}
       {/* Header */}
       <div style={{padding:"18px 20px 0",marginBottom:14}}>
         <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:10,marginBottom:14}}>
@@ -4717,7 +4789,12 @@ Thank you for your cooperation.`,
                         onClick={()=>setSelectedReturn(ret)}>{ret.customer}</div>
                       <div style={{marginTop:1,fontSize:11,color:"#64748b"}}>
                         {["Sale "+(ret.saleId||"—"),
-                          (linkedSale&&linkedSale.amount!=null)?("₹"+Number(linkedSale.amount).toLocaleString("en-IN")):null,
+                          (()=>{
+                            if(!linkedSale||linkedSale.amount==null) return null;
+                            const gids=findInstalmentGroupIds(linkedSale,allSales);
+                            if(gids.length>1){ const tot=allSales.filter(x=>gids.includes(x.id)).reduce((a,x)=>a+(Number(x.amount)||0),0); return "₹"+tot.toLocaleString("en-IN")+" total · "+gids.length+" transactions"; }
+                            return "₹"+Number(linkedSale.amount).toLocaleString("en-IN");
+                          })(),
                           ret.reason||null,
                         ].filter(Boolean).join(" · ")}
                       </div>
@@ -4725,6 +4802,8 @@ Thank you for your cooperation.`,
                   </div>
 
                   <div style={{marginTop:10,marginLeft:27,borderTop:"1px solid #f1f5f9"}}/>
+
+                  <LinkedOrderStrip sale={linkedSale} allSales={allSales} shop={shop} onOpen={setTxView}/>
 
                   {/* Case brief: what the customer asked for + why, the order/items, window, parcel,
                       progress and the next step — on every card, no need to expand. */}
