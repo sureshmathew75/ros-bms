@@ -18369,6 +18369,9 @@ const EditSaleForm=({shopId,shop,sale,onSave,onClose,customers=[],allSales=[],is
   const _rowAmt=l=>parseFloat((_qtyOf(l)*(parseFloat(l.price)||0)).toFixed(2));
   // Is the money on this sale still "as stored"? Until staff touch a money field the sale is saved exactly as before.
   const [moneyDirty,setMoneyDirty]=useState(false);
+  // Delivery / other charge added to an Advance / Part / Final deal after it was saved (raises the deal's Expected Total on save).
+  const [dealCharge,setDealCharge]=useState("");
+  const [dealChargeLabel,setDealChargeLabel]=useState("Delivery charges");
   // Received follows the sale total (fully received) until staff type their own Received amount.
   const [recvAuto,setRecvAuto]=useState(()=>{
     if(!hasLines) return true;
@@ -18477,10 +18480,12 @@ const EditSaleForm=({shopId,shop,sale,onSave,onClose,customers=[],allSales=[],is
   const _origDisc=["ADVANCE","PART","FINAL"].includes(inferPaymentType(sale))?(parseFloat(sale.discount)||0):0;
   const _dealDiscAmt=_isDealDisc?Math.max(0,parseFloat(form.discount)||0):0;
   const _agreed=dealInfo?parseFloat((dealInfo.expected+(_isDealDisc?_origDisc:0)).toFixed(2)):0;
+  const _dealChg=(dealInfo&&!isStaff)?Math.max(0,parseFloat(dealCharge)||0):0;
   const _calc=dealInfo
-    ?{mode:"deal",expected:_agreed,priorReceived:dealInfo.prior,priorLabel:"Received in other instalments",receivedNow:receivedTotal,balance:parseFloat((_agreed-_dealDiscAmt-dealInfo.prior-receivedTotal).toFixed(2)),advLabel:dealInfo.advLabel}
+    ?{mode:"deal",expected:parseFloat((_agreed+_dealChg).toFixed(2)),priorReceived:dealInfo.prior,priorLabel:"Received in other instalments",receivedNow:receivedTotal,balance:parseFloat((_agreed+_dealChg-_dealDiscAmt-dealInfo.prior-receivedTotal).toFixed(2)),advLabel:dealInfo.advLabel}
     :{mode:"normal",itemsTotal:itemsSubtotal,gstAmt,saleTotal:grandTotal,receivedNow:receivedTotal,balance:parseFloat((grandTotal-receivedTotal).toFixed(2))};
   const _moneyFmt=n=>shop.symbol+Number(n).toLocaleString();
+  const _dealChargeLabelText=()=>dealChargeLabel==='Other charges'?'Other charges':'Delivery charges';
   const editPayTypeUI=(<>
     <div ref={el=>{rosieFieldRefs.current.paymentType=el;}}>
       <PaymentTypeControl value={form.paymentType} onChange={v=>{
@@ -18510,6 +18515,25 @@ const EditSaleForm=({shopId,shop,sale,onSave,onClose,customers=[],allSales=[],is
             </p>
           </div>
         )}
+      </div>
+    )}
+    {_isInst&&!!dealInfo&&!isStaff&&(
+      <div style={{marginBottom:12,padding:"12px 14px",background:"#f0f9ff",border:"1px solid #bae6fd",borderRadius:10}}>
+        <label style={{...lbl,color:"#0369a1"}}>🚚 Add delivery / other charges ({shop.symbol})</label>
+        <div style={{display:"flex",gap:8}}>
+          <select value={dealChargeLabel} onChange={e=>setDealChargeLabel(e.target.value)}
+            style={{...inp,flex:"0 0 150px",width:150,border:"1.5px solid #7dd3fc"}} onFocus={fo} onBlur={bl}>
+            <option value="Delivery charges">Delivery charges</option>
+            <option value="Other charges">Other charges</option>
+          </select>
+          <input type="number" onWheel={e=>e.target.blur()} value={dealCharge} onChange={e=>{setMoneyDirty(true);setDealCharge(e.target.value);}}
+            placeholder="0.00" style={{...inp,flex:1,border:"1.5px solid #7dd3fc"}} onFocus={fo} onBlur={bl}/>
+        </div>
+        <p style={{margin:"4px 0 0",fontSize:11,color:"#0369a1"}}>
+          {_dealChg>0
+            ?(_dealChargeLabelText()+" "+_moneyFmt(_dealChg)+": sale total "+_moneyFmt(_agreed-_dealDiscAmt)+" + "+_moneyFmt(_dealChg)+" = "+_moneyFmt(_agreed-_dealDiscAmt+_dealChg)+" — the Expected Total is raised to this when you save, and the balance due goes up by the same amount.")
+            :"Optional — use this when delivery or other charges have to be added to this order after it was saved. The sale total and the balance due go up by the amount."}
+        </p>
       </div>
     )}
   </>);
@@ -19138,14 +19162,17 @@ const EditSaleForm=({shopId,shop,sale,onSave,onClose,customers=[],allSales=[],is
               _itemOut=_filled.map(l=>`${l.name}(x${l.qty})`).join(", ")||_itemOut;
               _qtyOut=String(_filled.reduce((a,l)=>a+_qtyOf(l),0)||1);
             }
-            // Discount on a Part / Final payment: note it, and lower the Advance's Expected Total by the change in discount.
+            // Discount on a Part / Final payment lowers the Advance's Expected Total by the change in discount; delivery / other charges
+            // added after the sale was saved raise it. Both are noted in the remarks.
             let _advAdjust=null;
-            if(_ro&&_isDealDisc&&Math.abs(_dealDiscAmt-_origDisc)>0.004){
-              const _newExp=parseFloat((dealInfo.expected+_origDisc-_dealDiscAmt).toFixed(2));
+            const _discChanged=_ro&&_isDealDisc&&Math.abs(_dealDiscAmt-_origDisc)>0.004;
+            if(_ro&&dealInfo&&(_discChanged||_dealChg>0)){
+              const _newExp=parseFloat((dealInfo.expected+(_discChanged?(_origDisc-_dealDiscAmt):0)+_dealChg).toFixed(2));
               if(!(_newExp>0)){showAlert("The discount can't be as large as the whole sale total.");return;}
               _advAdjust={id:dealInfo.advLabel,expectedTotal:String(_newExp)};
               if(form.paymentType==="ADVANCE") _expOut=String(_newExp);   // this IS the Advance: its own Expected Total is saved with it
-              _remOut=[_remOut,"Discount "+_moneyFmt(_dealDiscAmt)+" given on this "+(form.paymentType==="FINAL"?"final":"part")+" payment — sale total "+_moneyFmt(_agreed)+" → "+_moneyFmt(_newExp)].filter(x=>x&&String(x).trim()).join(" | ");
+              if(_discChanged) _remOut=[_remOut,"Discount "+_moneyFmt(_dealDiscAmt)+" given on this "+(form.paymentType==="FINAL"?"final":form.paymentType==="PART"?"part":"advance")+" payment — sale total "+_moneyFmt(_agreed)+" → "+_moneyFmt(_agreed-_dealDiscAmt)].filter(x=>x&&String(x).trim()).join(" | ");
+              if(_dealChg>0) _remOut=[_remOut,_dealChargeLabelText()+" "+_moneyFmt(_dealChg)+" added — sale total "+_moneyFmt(_newExp-_dealChg)+" → "+_moneyFmt(_newExp)].filter(x=>x&&String(x).trim()).join(" | ");
             }
             // Item changed with "Change item": a Price note keeps the dispatch short-payment check quiet, and the item text follows the new name.
             const _swaps=hasLines?editLines.filter(l=>l._swap&&l.name!==l.changedFrom):[];
