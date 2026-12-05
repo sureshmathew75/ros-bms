@@ -1,10 +1,13 @@
 import { useState, useMemo, useRef, useEffect as useEff } from "react";
 import { formatDate } from "../utils";
 import { showAlert, showConfirm } from "./PopupHost";
+import { isAwaitingDetails } from "./awaiting";
 import { dbLoadDispatchLog, dbSaveDispatchEntry } from "../db";
 import { BankBadge, BankIcon, BankMenu } from "./BankLogos";
 import { shortfallForSales, shortfallMessage, listPriceOf, listPriceAmounts } from "../priceList";
-import { returnPolicySection, addressCheckSection } from "../despatchMessage";
+import ItemNameCleanup from "./ItemNameCleanup";
+import DespatchWordingEditor from "./DespatchWordingEditor";
+import { returnPolicySection, addressCheckSection, inspectionNoticeSection, arrivalLine, despatchSection } from "../despatchMessage";
 /* ─────────────────────────────────────────────────────────────────────────
    SALES PANEL
    Period definitions:
@@ -26,6 +29,10 @@ import { returnPolicySection, addressCheckSection } from "../despatchMessage";
    which builds the same grouping key independently; if this ever changes,
    it has to change in both places or the two tabs will disagree about
    which sales are linked. */
+/* Display only: a single item doesn't need "(x1)" beside its name — only quantities of 2 or more are shown ("Side Bangs(x2)").
+   The saved item text is not changed (it keeps "(x1)" so the lines can still be read back). */
+const showItem = (t) => String(t == null ? "" : t).replace(/\s*\(x1\)/gi, "");
+
 function normCustomerName(name) {
   return (name || "")
     .toLowerCase()
@@ -438,6 +445,13 @@ const WaModal = ({ data, onClose }) => {
 /* Base row tone — warm cream instead of flat white, used for any status
    not called out below (and as the default fallback). */
 const CREAM_ROW_BG = "#fdfbf3";
+/* Card-edge colour = this row's own payment type. */
+const PAY_KIND = {
+  FULL:    { color: "#16a34a", label: "Full" },
+  ADVANCE: { color: "#2563eb", label: "First" },
+  PART:    { color: "#f97316", label: "Part" },
+  FINAL:   { color: "#ec4899", label: "Final" },
+};
 /* Fulfilled uses a sage/desaturated green — deliberately a different green
    family from the vivid Shopify payment-channel badge (#059669/#d1fae5),
    so "fulfilled" and "paid via Shopify" read as distinct signals even
@@ -455,6 +469,26 @@ const STATUS_ROW_BG = {
 /* ═══════════════════════════════════════════════════════════════════════════
    COMPONENT
    ═══════════════════════════════════════════════════════════════════════════ */
+/* Discount noted in a sale's remarks: "− ₹500 discount" (payment breakdown) or "Admin discount ₹136 to match price list". 0 if none. */
+const remarkDiscount = (sale) => {
+  const t = String(sale?.rem || "");
+  let best = 0;
+  const num = (x) => parseFloat(String(x).replace(/,/g, "")) || 0;
+  let m;
+  const r1 = /[−-]\s*[₹£$]?\s*([\d,]+(?:\.\d+)?)\s*discount/gi;
+  while ((m = r1.exec(t))) best = Math.max(best, num(m[1]));
+  const r2 = /admin discount\s*[₹£$]?\s*([\d,]+(?:\.\d+)?)/gi;
+  while ((m = r2.exec(t))) best = Math.max(best, num(m[1]));
+  return best;
+};
+
+/* Price-list price of a sale's items (ROS India / Hairlines UK), shown pale under the item name so it can be
+   compared with the amount received. Items not on the list are left out ("+" marks that some are missing). */
+const listPriceNote = (sale, shop) => {
+  const r = listPriceOf(sale, shop?.id);
+  return r ? "Price " + listPriceAmounts(r, n => (shop.symbol || "") + Number(n).toLocaleString()) : "";
+};
+
 /* Linked transactions (Advance -> Part -> Final of one order): the transactions in time order, and the ORIGINAL (first) one. */
 const linkedOrdered = (group, tagType) => {
   const rank = (x) => ({ advance: 0, part: 1, final: 2 }[tagType(x)] ?? 1);
@@ -467,16 +501,8 @@ const itemCore = (t) => String(t || "")
   .replace(/\(\s*x\s*\d+\s*\)/ig, "")
   .toLowerCase().replace(new RegExp("[^a-z0-9\\u0d00-\\u0d7f]+", "g"), " ").trim();
 
-/* Price-list price of a sale's items (ROS India / Hairlines UK), shown pale under the item name so it can be
-   compared with the amount received. Items not on the list are left out ("+" marks that some are missing). */
-const listPriceNote = (sale, shop) => {
-  const r = listPriceOf(sale, shop?.id);
-  return r ? "Price " + listPriceAmounts(r, n => (shop.symbol || "") + Number(n).toLocaleString()) : "";
-};
-
 export default function SalesPanel({
   Badge,
-  returns = [],
   customers,
   filtSales,
   fmt,
@@ -511,13 +537,20 @@ export default function SalesPanel({
   onMarkDelivered,
   onInlineEdit,
   onMarkDeliveryInformed,
+  onApplyItemRename,
+  returns = [],
 }) {
+  const [showCleanup, setShowCleanup] = useState(false);
   const [hovR,    setHovR]    = useState(null);
+  const [hovKey,  setHovKey]  = useState(null);      // instalment-group key of the hovered row (lights up the whole deal)
+  const [kindFilter, setKindFilter] = useState("ALL"); // legend filter: ALL | FULL | ADVANCE | PART | FINAL
+  const [awaitFilter, setAwaitFilter] = useState(false); // show only bank payments still waiting for customer / item details
   // Manually marking a sale Fulfilled straight from Pending is now an
   // admin-only override (normal despatches auto-fulfil from the Despatch
   // Log once tracking + shipper are entered) — reserved for edge cases
   // like a no-tracking local delivery/pickup, or fixing a mistake.
   const isAdminRole = user?.role === "admin" || user?.role === "superadmin";
+  const [wordingOpen, setWordingOpen] = useState(false);   // admin: edit the despatch message wording
   /* Drag-to-reorder (month view only) */
   const [dragId, setDragId] = useState(null);
   const [waModal, setWaModal] = useState(null); // {phone,customerName,message} | null
@@ -905,102 +938,29 @@ Your order is now **ready to despatch!** 📦💜
 
 ${trackLine}
 
-Your parcel is expected to arrive within **1–3 working days**.
+${arrivalLine(shop?.id, sale.address)}
 
-We kindly recommend keeping an eye on the tracking updates until your parcel has been successfully delivered.
-
-━━━━━━━━━━━━━━━━━━
-
-${addressCheckSection(shop?.id)}*🚚 YOUR DELIVERY*
-
-Once your parcel has been dispatched, it is our responsibility to ensure that it is handed over to the carrier correctly and sent securely to your delivery address.
-
-However, we kindly ask you to **monitor the tracking regularly** and let us know immediately if you notice anything unusual, such as:
-
-• An unexpected delivery delay
-• An incorrect or unusual tracking update
-• A delivery attempt you were not expecting
-• Any other issue with the movement of your parcel
-
-Early notification allows us to contact the carrier promptly and take the necessary steps to assist you.
+${inspectionNoticeSection(shop?.id)}
 
 ━━━━━━━━━━━━━━━━━━
 
-*⚠️ IMPORTANT — MARKED AS DELIVERED*
-
-If the tracking shows that your parcel has been **delivered but you have not physically received it**, please contact us **on the same day**.
-
-This is extremely important because reporting the issue promptly gives us the best opportunity to contact the carrier, investigate the delivery and, where necessary, recover the parcel.
-
-If you notify us **on the same day that the parcel is marked as delivered**, we will take full responsibility for raising the matter with the carrier and will do everything reasonably possible to resolve it.
-
-If the issue is reported later, it may become more difficult for us to investigate or recover the parcel. Any loss arising from a delayed notification may therefore become the responsibility of the recipient, particularly where the carrier's investigation or recovery options have become limited.
+${addressCheckSection(shop?.id)}${despatchSection("delivery", shop?.id)}
 
 ━━━━━━━━━━━━━━━━━━
 
-*🔍 PLEASE CHECK YOUR ORDER PROMPTLY*
-
-When your parcel arrives, please check the contents as soon as possible.
-
-If you receive:
-
-• A damaged item
-• An incorrect item
-• A missing item
-• Or there is any other genuine concern with your order
-
-please contact us via **WhatsApp within 2 days of delivery**.
-
-We will always do our best to review genuine concerns promptly and find a fair solution.
-
-Please note that concerns reported after this notification period may be more difficult to investigate and, where applicable, return or handling charges may apply in accordance with our return policy.
+${despatchSection("markedDelivered", shop?.id)}
 
 ━━━━━━━━━━━━━━━━━━
 
-${returnPolicySection(shop?.id)}*📦 IF YOUR PARCEL IS RETURNED TO US*
-
-If a parcel is returned to us because of **repeated unsuccessful delivery attempts**, failure to receive the parcel, an incorrect/incomplete address, **non-payment of import charges or any levy on the parcel**, or other circumstances within the recipient's control, the responsibility for the resulting return rests with the recipient.
-
-Once the parcel is safely returned to us, we will be happy to arrange a **refund or exchange**, subject to our applicable return policy.
-
-Please note that any **additional shipping costs and other reasonable expenses incurred as a result of the parcel being returned and subsequently re-shipped** will be the responsibility of the recipient.
-
-We strongly recommend following the tracking updates and making the necessary arrangements to receive the parcel promptly to avoid these additional costs.
+${returnPolicySection(shop?.id)}${despatchSection("returnedParcel", shop?.id)}
 
 ━━━━━━━━━━━━━━━━━━
 
-*🌍 INTERNATIONAL ORDERS*
-
-For international shipments, customs regulations, import duties, taxes and clearance procedures vary from country to country.
-
-Depending on the destination country's applicable customs regulations and tariff policies, your parcel may be subject to:
-
-• Import duties
-• Customs charges
-• VAT or other taxes
-• Clearance or government-imposed fees
-
-These charges are determined by the **customs authorities of the destination country** and are completely outside our control.
-
-Any applicable customs or import charges are the **responsibility of the customer**.
-
-Please note that these charges are **not shipping charges**. We have already paid the applicable shipping cost for your parcel before dispatch.
-
-If required, we will be happy to provide the relevant **shipping invoice or proof of postage** upon request.
+${despatchSection("international", shop?.id)}
 
 ━━━━━━━━━━━━━━━━━━
 
-*💜 OUR COMMITMENT TO YOU*
-
-We genuinely appreciate your order and your trust in ${signOff}.
-
-Our aim is to make sure your parcel reaches you **safely and securely**. Your cooperation in checking the address, monitoring the tracking and informing us promptly of any unusual activity helps us resolve any delivery issues as quickly as possible.
-
-Thank you for your trust and continued support.
-
-We hope you enjoy your purchase! 💜
-
-*${signOff}*`;
+${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
   };
 
   const openTrackingWA = (sale, carrier, trackNo) => {
@@ -1120,6 +1080,61 @@ We hope you enjoy your purchase! 💜
     return result;
   }, [sales]);
 
+  const getInstalmentKey = (s) => {
+    if (s.manualLinkGroup) {
+      // Manually-linked sales may end up in a merged group regardless of
+      // payment type or customer key — search all groups for membership.
+      for (const gk of Object.keys(instalmentGroups)) {
+        if (instalmentGroups[gk].some(x => x.id === s.id)) return gk;
+      }
+      return null;
+    }
+    if (inferPaymentType(s) === "FULL") return null;
+    const phone = (s.phone || s.contact || "").replace(/\D/g, "").slice(-10);
+    const name = normCustomerName(s.customer);
+    if (!phone && !name) return null;
+    const custKey = `${name}__${phone}`;
+    const groupKeys = Object.keys(instalmentGroups).filter(k => k.startsWith(custKey+"__grp"));
+    for (const gk of groupKeys) {
+      if (instalmentGroups[gk].some(x => x.id === s.id)) return gk;
+    }
+    return null;
+  };
+
+  const instalmentTagType = (s) => {
+    const pt = inferPaymentType(s);
+    if (pt === "ADVANCE") return "advance";
+    if (pt === "FINAL") return "final";
+    if (pt === "PART") return "part";
+    return null;
+  };
+
+  /* Outstanding balance for an instalment group, based on the Expected
+     Total set on its Advance sale. Returns null if no Expected Total is
+     set (nothing to check against). */
+  const getGroupBalanceInfo = (group) => {
+    const advanceSale = (group||[]).find(x => instalmentTagType(x) === "advance");
+    const expectedTotal = advanceSale ? Number(advanceSale.expectedTotal) || 0 : 0;
+    if (expectedTotal <= 0) return null;
+    const received = (group||[]).reduce((a,x) => a + (Number(x.amount)||0), 0);
+    return { expectedTotal, received, balance: expectedTotal - received };
+  };
+
+  /* Item column wording for a Part / Final payment: the stage, the item the Advance was taken for, and the Advance it belongs to.
+     Display only — the saved item text is not changed. A blank or placeholder item ("Sale") takes the Advance's item name. */
+  const instalmentItemText = (s) => {
+    const pt = inferPaymentType(s);
+    if (pt !== "PART" && pt !== "FINAL") return showItem(s.item) || "—";
+    const raw = showItem(s.item).trim();
+    const isGeneric = (t) => { const x = String(t || "").trim(); return !x || x === "—" || /^sale$/i.test(x); };
+    const gk = getInstalmentKey(s);
+    const adv = gk ? (instalmentGroups[gk] || []).find(x => x.id !== s.id && instalmentTagType(x) === "advance") : null;
+    const base = !isGeneric(raw) ? raw : (adv && !isGeneric(adv.item) ? showItem(adv.item).trim() : "");
+    const stage = pt === "FINAL" ? "Final payment" : "Part payment";
+    if (/^(part|final) payment/i.test(base)) return base;
+    return stage + (base ? " – " + base : "") + (adv ? " (Adv " + adv.id + ")" : "");
+  };
+
   /* Returns & Refunds outcome shown under the Status badge, so "RETURN RCVD" is never the whole story: the money already refunded and
      whether the exchange is still to be sent. Covers every linked transaction of the order (the return points at one sale). */
   const returnNote = (s) => {
@@ -1156,58 +1171,6 @@ We hope you enjoy your purchase! 💜
         ))}
       </div>
     );
-  };
-
-  const getInstalmentKey = (s) => {
-    if (s.manualLinkGroup) {
-      // Manually-linked sales may end up in a merged group regardless of
-      // payment type or customer key — search all groups for membership.
-      for (const gk of Object.keys(instalmentGroups)) {
-        if (instalmentGroups[gk].some(x => x.id === s.id)) return gk;
-      }
-      return null;
-    }
-    if (inferPaymentType(s) === "FULL") return null;
-    const phone = (s.phone || s.contact || "").replace(/\D/g, "").slice(-10);
-    const name = normCustomerName(s.customer);
-    if (!phone && !name) return null;
-    const custKey = `${name}__${phone}`;
-    const groupKeys = Object.keys(instalmentGroups).filter(k => k.startsWith(custKey+"__grp"));
-    for (const gk of groupKeys) {
-      if (instalmentGroups[gk].some(x => x.id === s.id)) return gk;
-    }
-    return null;
-  };
-
-  const instalmentTagType = (s) => {
-    const pt = inferPaymentType(s);
-    if (pt === "ADVANCE") return "advance";
-    if (pt === "FINAL") return "final";
-    if (pt === "PART") return "part";
-    return null;
-  };
-
-  /* A group's colour follows whichever tagged role appears first within
-     it (advance leads, then part, then final), so every row in the deal —
-     tagged or not — shares one consistent colour. */
-  const groupColor = (group) => {
-    const order = ["advance","part","final"];
-    for (const want of order) {
-      const hit = (group||[]).find(x => instalmentTagType(x) === want);
-      if (hit) return want === "advance" ? "#f59e0b" : want === "part" ? "#7c3aed" : "#059669";
-    }
-    return "#0891b2";
-  };
-
-  /* Outstanding balance for an instalment group, based on the Expected
-     Total set on its Advance sale. Returns null if no Expected Total is
-     set (nothing to check against). */
-  const getGroupBalanceInfo = (group) => {
-    const advanceSale = (group||[]).find(x => instalmentTagType(x) === "advance");
-    const expectedTotal = advanceSale ? Number(advanceSale.expectedTotal) || 0 : 0;
-    if (expectedTotal <= 0) return null;
-    const received = (group||[]).reduce((a,x) => a + (Number(x.amount)||0), 0);
-    return { expectedTotal, received, balance: expectedTotal - received };
   };
 
   /* Apply a status change to every sale in the same instalment group,
@@ -1392,9 +1355,66 @@ We hope you enjoy your purchase! 💜
   // Only show month separator when viewing year, lifetime, or FY (not day/week/single month)
   const showFYSep   = effectivePeriod === "year" || effectivePeriod === "lifetime";
   const showMonSep  = showFYSep; // month separators only useful alongside FY view
+  // An Advance that is the only payment of its deal and has nothing left to pay (balance 0) is simply a fully paid sale.
+  const isSettledLoneAdvance = (sale) => {
+    if (inferPaymentType(sale) !== "ADVANCE") return false;
+    const key = getInstalmentKey(sale);
+    if (!key || (instalmentGroups[key] || []).length !== 1) return false;
+    const exp = Number(sale.expectedTotal) || 0;
+    return exp > 0 && exp - (Number(sale.amount) || 0) <= 0.5;
+  };
+  const kindOf = (sale) => { if (isSettledLoneAdvance(sale)) return "FULL"; const t = inferPaymentType(sale); return PAY_KIND[t] ? t : "FULL"; };
+  const kindCounts = useMemo(() => {
+    const c = { FULL: 0, ADVANCE: 0, PART: 0, FINAL: 0 };
+    sortedSales.forEach(x => { c[kindOf(x)]++; });
+    return c;
+  }, [sortedSales, instalmentGroups]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Horizontal scrollbar that stays at the bottom of the screen: a mirror bar that sticks to the bottom edge and scrolls the table
+  // (otherwise the table's own bar is only reachable after scrolling right to the end of a long list).
+  const tblWrapRef = useRef(null);
+  const tblBarRef = useRef(null);
+  const tblBarSlotRef = useRef(null);
+  const tblBarInnerRef = useRef(null);
+  useEff(() => {
+    const w = tblWrapRef.current, b = tblBarRef.current, inner = tblBarInnerRef.current, slot = tblBarSlotRef.current;
+    if (!w || !b || !inner || !slot) return undefined;
+    const tbl = w.querySelector("table");
+    // The bar normally sits just under the table; while that spot is below the bottom of the screen it is pinned to the
+    // bottom edge of the screen instead (position: fixed — sticky does not work here because the page itself scrolls).
+    const place = () => {
+      const overflow = w.scrollWidth > w.clientWidth + 1;
+      slot.style.display = overflow ? "block" : "none";
+      if (!overflow) return;
+      const r = w.getBoundingClientRect(), sr = slot.getBoundingClientRect();
+      const floating = sr.top + 18 > window.innerHeight && r.top < window.innerHeight - 40;
+      if (floating) { b.style.position = "fixed"; b.style.left = r.left + "px"; b.style.width = r.width + "px"; b.style.bottom = "0px"; }
+      else { b.style.position = "relative"; b.style.left = "0px"; b.style.width = "100%"; b.style.bottom = "auto"; }
+    };
+    const sync = () => {
+      inner.style.width = w.scrollWidth + "px";
+      if (b.scrollLeft !== w.scrollLeft) b.scrollLeft = w.scrollLeft;
+      place();
+    };
+    const onW = () => { if (b.scrollLeft !== w.scrollLeft) b.scrollLeft = w.scrollLeft; };
+    const onB = () => { if (w.scrollLeft !== b.scrollLeft) w.scrollLeft = b.scrollLeft; };
+    w.addEventListener("scroll", onW, { passive: true });
+    b.addEventListener("scroll", onB, { passive: true });
+    let ro = null;
+    if (typeof ResizeObserver !== "undefined") { ro = new ResizeObserver(sync); ro.observe(w); if (tbl) ro.observe(tbl); }
+    window.addEventListener("resize", sync);
+    window.addEventListener("scroll", place, true);   // capture: also fires when an inner container (not the window) is the one scrolling
+    sync();
+    const t = setTimeout(sync, 600);                   // once more after fonts / data have settled
+    return () => { clearTimeout(t); w.removeEventListener("scroll", onW); b.removeEventListener("scroll", onB); window.removeEventListener("resize", sync); window.removeEventListener("scroll", place, true); if (ro) ro.disconnect(); };
+  }, []);
+  const awaitDetailsCount = useMemo(() => sortedSales.filter(isAwaitingDetails).length, [sortedSales]);
+  const kindSales = useMemo(
+    () => (awaitFilter ? sortedSales.filter(isAwaitingDetails) : (kindFilter === "ALL" ? sortedSales : sortedSales.filter(x => kindOf(x) === kindFilter))),
+    [sortedSales, kindFilter, awaitFilter, instalmentGroups] // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const rowsWithSeparators = useMemo(
-    () => buildRowsWithSeparators(sortedSales, showFYSep, showMonSep),
-    [sortedSales, showFYSep, showMonSep]
+    () => buildRowsWithSeparators(kindSales, showFYSep, showMonSep),
+    [kindSales, showFYSep, showMonSep]
   );
 
   /* ── FY sale counter: "MAY 01/031" (monthly/yearly, resets 1 April) ──
@@ -1670,6 +1690,17 @@ We hope you enjoy your purchase! 💜
               🛍️ Import from Shopify
             </button>
           )}
+          {isAdminRole && (
+            <button onClick={() => setWordingOpen(true)} title="Edit the wording of the 'ready to despatch' message sent to customers"
+              style={{
+                display: "flex", alignItems: "center", gap: 6,
+                padding: "8px 14px", borderRadius: 9, border: "1px solid #e2e8f0",
+                background: "white", color: "#374151", fontWeight: 700, fontSize: 13,
+                cursor: "pointer", fontFamily: "inherit",
+              }}>
+              ✉️ Message wording
+            </button>
+          )}
           {onReload && (
             <button onClick={async () => { setReloading(true); await onReload(); setReloading(false); }}
               disabled={reloading}
@@ -1745,6 +1776,17 @@ We hope you enjoy your purchase! 💜
             }}>
             📋 Report
           </button>
+          {shopId === "ros-india" && !isStaff && onApplyItemRename && (
+            <button onClick={() => setShowCleanup(true)} title="Rename hand-typed item names to the price-list item (amounts are not changed)"
+              style={{
+                display: "flex", alignItems: "center", gap: 6,
+                padding: "8px 14px", borderRadius: 9, border: "1px solid #e2e8f0",
+                background: "white", color: "#374151", fontWeight: 700, fontSize: 13,
+                cursor: "pointer", fontFamily: "inherit",
+              }}>
+              🧹 Fix item names
+            </button>
+          )}
           <button onClick={() => setModal("new-sale")}
             style={{
               display: "flex", alignItems: "center", gap: 6,
@@ -2119,15 +2161,49 @@ We hope you enjoy your purchase! 💜
         </div>
       )}
 
+      {/* Colour legend — also filters the table by payment type */}
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginBottom: 10 }}>
+        <span style={{ fontSize: 10, fontWeight: 800, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.07em", marginRight: 2 }}>Card colour</span>
+        {[["ALL", "All", "#64748b"], ...Object.entries(PAY_KIND).map(([k, v]) => [k, v.label === "First" ? "First (Advance)" : v.label, v.color])].map(([k, label, col]) => {
+          const on = kindFilter === k;
+          const n = k === "ALL" ? sortedSales.length : kindCounts[k];
+          return (
+            <button key={k} onClick={() => setKindFilter(on && k !== "ALL" ? "ALL" : k)}
+              title={k === "ALL" ? "Show every payment type" : "Show only " + label + " rows (click again for all)"}
+              style={{
+                display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 11px", borderRadius: 999, fontSize: 11, fontWeight: 700,
+                cursor: "pointer", fontFamily: "inherit",
+                border: "1px solid " + (on ? col : "#e2e8f0"), background: on ? col : "white", color: on ? "white" : "#475569",
+              }}>
+              {k !== "ALL" && <span style={{ width: 9, height: 9, borderRadius: "50%", background: on ? "white" : col, flexShrink: 0 }} />}
+              {label} <span style={{ opacity: on ? 0.85 : 0.55, fontWeight: 600 }}>{n}</span>
+            </button>
+          );
+        })}
+        {(awaitDetailsCount > 0 || awaitFilter) && (
+          <button onClick={() => setAwaitFilter(f => !f)}
+            title="Bank payments waiting for the customer name and items (click again for all)"
+            style={{
+              display: "inline-flex", alignItems: "center", gap: 6, padding: "4px 11px", borderRadius: 999, fontSize: 11, fontWeight: 800,
+              cursor: "pointer", fontFamily: "inherit", marginLeft: 6,
+              border: "1px solid #8b5cf6", background: awaitFilter ? "#8b5cf6" : "#f5f3ff", color: awaitFilter ? "white" : "#6d28d9",
+            }}>
+            💳 Awaiting details <span style={{ opacity: 0.85, fontWeight: 700 }}>{awaitDetailsCount}</span>
+          </button>
+        )}
+      </div>
+
       {/* ══════════════════════════════════════════════════════════
           SALES TABLE
          ══════════════════════════════════════════════════════════ */}
       <div style={{
-        background: "white", borderRadius: 16, border: "1px solid #f1f5f9",
-        overflow: "hidden", boxShadow: "0 2px 12px rgba(0,0,0,0.04)",
+        // Same grey as the page background, slightly recessed, so every transaction card stands out of it
+        background: "#f0f4f8", borderRadius: 16, border: "1px solid #e2e8f0",
+        overflow: "hidden", boxShadow: "inset 0 2px 10px rgba(15,23,42,0.06)",
       }}>
-        <div style={{ overflowX: "auto", WebkitOverflowScrolling: "touch" }}>
+        <div ref={tblWrapRef} className="ros-tbl-wrap" style={{ overflowX: "auto", WebkitOverflowScrolling: "touch", scrollbarWidth: "none" }}>
           <style>{`
+            .ros-tbl-wrap::-webkit-scrollbar { display: none; }
             .ros-sales-row td {
               background: var(--row-bg, ${CREAM_ROW_BG});
               /* A crisp 1px hairline (0-blur shadow, not a real border — so it
@@ -2141,6 +2217,13 @@ We hope you enjoy your purchase! 💜
               box-shadow: 0 0 0 1px rgba(15,23,42,0.12), 0 10px 22px rgba(15,23,42,0.16), 0 3px 6px rgba(15,23,42,0.09);
               transform: translateY(-2px);
             }
+            /* Progress edge: the coloured part of the edge shows how much of the deal's expected total was paid up to this payment */
+            .ros-sales-row td:first-child { position: relative; }
+            .ros-sales-row td:first-child::before {
+              content: ""; position: absolute; left: -5px; bottom: 0; width: 5px;
+              height: var(--row-prog, 0%); background: var(--row-prog-color, transparent);
+              border-bottom-left-radius: 10px; pointer-events: none;
+            }
             .ros-sales-row td:first-child {
               border-top-left-radius: 10px;
               border-bottom-left-radius: 10px;
@@ -2153,7 +2236,7 @@ We hope you enjoy your purchase! 💜
           `}</style>
           <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: "0 10px", minWidth: 720 }}>
             <thead>
-              <tr style={{ background: "#f8fafc" }}>
+              <tr style={{ background: "transparent" }}>
                 {["Invoice", "Date", "Customer", "Item", "Amount", ...(isIndiaShop ? ["Verified"] : []), "Refund", "Payment", "Status", "Tags",
                   ...(isIndiaShop&&!isStaff ? ["Pur. Amount"] : []),
                   ...(isIndiaShop&&user?.role==="superadmin" ? ["P/L"] : []),
@@ -2310,7 +2393,10 @@ We hope you enjoy your purchase! 💜
                 const instType  = instalmentTagType(s); // this row's own tag, if any (for the small type badge)
                 const isInstalment = !!instKey; // true if this row is part of a recognised deal, tagged or not
                 // Colour is shared across the whole group, not just this row's own tag
-                const instColor = isInstalment ? groupColor(instGroup) : "transparent";
+                // Card edge / badges use THIS row's own payment-type colour (Full green · First blue · Part orange · Final pink)
+                const rowKind   = kindOf(s);
+                const kindColor = isAwaitingDetails(s) ? "#8b5cf6" : PAY_KIND[rowKind].color;
+                const instColor = isInstalment ? kindColor : "transparent";
                 const instBg    = isInstalment ? instColor + "0d" : "transparent";
                 // Show instalment summary row only on the advance sale
                 const showInstalmentSummary = instType === "advance" && instGroup.length >= 1;
@@ -2321,9 +2407,8 @@ We hope you enjoy your purchase! 💜
                 const advanceSaleInGroup = instGroup.find(x => instalmentTagType(x) === "advance");
                 const expectedTotal = advanceSaleInGroup ? Number(advanceSaleInGroup.expectedTotal) || 0 : 0;
                 const balance = expectedTotal > 0 ? expectedTotal - totalPaid : null;
-                // Only mark fully paid if group contains an explicit Final Payment Sale
-                const hasFinalPayment = instGroup.some(x => instalmentTagType(x) === "final");
-                const isActuallyFullyPaid = balance !== null && balance <= 0 && hasFinalPayment;
+                // Nothing left to pay on the deal's expected total → fully paid (whatever the payment types are)
+                const isActuallyFullyPaid = balance !== null && balance <= 0.5;
                 const ful = s.ful || s.status || "PENDING";
                 const isH = hovR === s.id;
                 const isDragging = dragId === s.id;
@@ -2337,10 +2422,19 @@ We hope you enjoy your purchase! 💜
                    don't render reliably on table rows — only on <td>. The
                    .ros-sales-row stylesheet below reads these vars on each
                    cell instead. */
+                // Same deal as the hovered row → soft ring in that row's colour
+                const isDealMate = !!hovKey && !!instKey && instKey === hovKey && !isH;
                 const cardShadow = isDragOver
                   ? `0 0 0 2px ${accent}, 0 4px 10px rgba(15,23,42,0.12)`
-                  : null;
-                const cardLeftBorder = s.flagged ? "3px solid #dc2626" : (isInstalment ? `5px solid ${instColor}` : null);
+                  : (isDealMate ? `0 0 0 2px ${kindColor}77, 0 6px 14px ${kindColor}33` : null);
+                // Progress edge: paid so far (in date order, up to and including this payment) ÷ the deal's expected total
+                const dealOrdered = isInstalment ? [...instGroup].sort((a,b) => (a.date||"").localeCompare(b.date||"") || tagPriority(a) - tagPriority(b) || String(a.invoiceNo||a.id||"").localeCompare(String(b.invoiceNo||b.id||""))) : [];
+                const dealIdx = dealOrdered.findIndex(x => x.id === s.id);
+                const dealPaidTo = dealIdx >= 0 ? dealOrdered.slice(0, dealIdx + 1).reduce((a,x) => a + (Number(x.amount)||0), 0) : 0;
+                const edgePct = (isInstalment && rowKind !== "FULL" && expectedTotal > 0 && dealIdx >= 0)
+                  ? Math.max(4, Math.min(100, Math.round(dealPaidTo / expectedTotal * 100))) : 100;
+                const partNo = rowKind === "PART" ? dealOrdered.filter(x => kindOf(x) === "PART").findIndex(x => x.id === s.id) + 1 : 0;
+                const cardLeftBorder = s.flagged ? "3px solid #dc2626" : `5px solid ${edgePct < 100 ? kindColor + "38" : kindColor}`;
 
                 return (
                   <tr key={s.id}
@@ -2352,14 +2446,15 @@ We hope you enjoy your purchase! 💜
                     onDrop={(e) => { if (!reorderEnabled) return; e.preventDefault(); handleReorderDrop(s.id); }}
                     onDragEnd={() => { setDragId(null); setDragOverId(null); }}
                     onClick={() => setSelRow(s)}
-                    onMouseEnter={() => setHovR(s.id)}
-                    onMouseLeave={() => setHovR(null)}
+                    onMouseEnter={() => { setHovR(s.id); setHovKey(instKey || null); }}
+                    onMouseLeave={() => { setHovR(null); setHovKey(null); }}
                     style={{
                       cursor: reorderEnabled ? "grab" : "pointer",
                       opacity: isDragging ? 0.4 : 1,
                       "--row-bg": rowBg,
                       ...(cardShadow ? { "--row-shadow": cardShadow } : {}),
                       ...(cardLeftBorder ? { "--row-left-border": cardLeftBorder } : {}),
+                      ...(!s.flagged && edgePct < 100 ? { "--row-prog": edgePct + "%", "--row-prog-color": kindColor } : {}),
                     }}>
                     {/* Invoice */}
                     {showCol("Invoice") && (
@@ -2416,15 +2511,15 @@ We hope you enjoy your purchase! 💜
                         );
                       })()}
                       {(() => {
-                        const pt = inferPaymentType(s);
-                        const badgeColor = pt === "ADVANCE" ? "#f59e0b" : pt === "PART" ? "#7c3aed" : pt === "FINAL" ? "#2563eb" : "#059669";
-                        const badgeLabel = pt === "ADVANCE" ? "💰 Advance" : pt === "PART" ? "🔄 Part" : pt === "FINAL" ? "🏁 Final" : "✅ Full";
+                        // Same colour as the card edge: Full green · First (Advance) blue · Part orange · Final pink
+                        const badgeColor = kindColor;
+                        const badgeLabel = rowKind === "ADVANCE" ? "💰 1st · Advance" : rowKind === "PART" ? "🔄 Part" + (partNo > 0 ? " " + partNo : "") : rowKind === "FINAL" ? "🏁 Final" : "✅ Full";
                         return (
                           <div style={{ marginTop: 2 }}>
                             <span style={{
                               fontSize: 9, fontWeight: 800, padding: "1px 6px", borderRadius: 999,
                               background: badgeColor + "20", color: badgeColor,
-                              border: `1px solid ${badgeColor}44`, textTransform: "uppercase", letterSpacing: "0.05em"
+                              border: `1px solid ${badgeColor}44`, textTransform: "uppercase", letterSpacing: "0.05em", whiteSpace: "nowrap"
                             }}>
                               {badgeLabel}
                             </span>
@@ -2444,6 +2539,14 @@ We hope you enjoy your purchase! 💜
                     {showCol("Customer") && (
                     <td style={{ padding: "12px 16px" }}>
                       <div style={{ fontWeight: 700, fontSize: 13, color: "#0f172a", textTransform: "uppercase" }}>{s.customer}</div>
+                      {isAwaitingDetails(s) && (
+                        <button
+                          onClick={e => { e.stopPropagation(); setEditRow(s); setModal("complete-sale"); }}
+                          title="This bank payment is waiting for the customer and items — click to add them"
+                          style={{ display: "inline-flex", alignItems: "center", gap: 5, height: 28, padding: "0 12px", borderRadius: 8, border: "none", background: "#8b5cf6", color: "white", cursor: "pointer", fontSize: 11.5, fontWeight: 800, fontFamily: "inherit", whiteSpace: "nowrap", marginTop: s.customer ? 4 : 0, boxShadow: "0 2px 6px #8b5cf655" }}>
+                          ➕ Add details
+                        </button>
+                      )}
                       {s.phone && <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 1 }}>{s.phone}</div>}
                       {s.paidBy && String(s.paidBy).trim() !== "" && (
                         <div style={{ fontSize: 10, color: "#b6c0cd", marginTop: 1 }}>{s.paidBy}</div>
@@ -2464,7 +2567,7 @@ We hope you enjoy your purchase! 💜
                           🔗 Linked ({instGroup.length})
                         </div>
                       )}
-                      {isInstalment && instGroup.length === 1 && instType !== "final" && (
+                      {isInstalment && instGroup.length === 1 && instType !== "final" && !isActuallyFullyPaid && (
                         <div
                           onClick={(e) => {
                             e.stopPropagation();
@@ -2505,34 +2608,44 @@ We hope you enjoy your purchase! 💜
                       )}
                     </td>
                     )}
-                    {/* Item — on a linked order every transaction shows the ORIGINAL (first) invoice's items, with that invoice's number and date */}
+                    {/* Item */}
                     {showCol("Item") && (
                     <td style={{ padding: "12px 16px" }}>
                       {(() => {
+                        /* Linked order: every transaction shows the ORIGINAL (first) invoice's items, with that invoice's number and date */
                         const linked = isInstalment && instGroup.length > 1;
-                        const ordered = linked ? linkedOrdered(instGroup, instalmentTagType) : [];
-                        const first = linked ? (ordered.find(x => instalmentTagType(x) === "advance") || ordered[0]) : null;
-                        const base = linked ? first : s;
-                        const ownCore = linked && first.id !== s.id ? itemCore(s.item) : "";
-                        const origCore = linked ? itemCore(first.item) : "";
-                        const ownExtra = ownCore && ownCore !== origCore && !origCore.includes(ownCore) && !ownCore.includes(origCore);   // this payment adds something not on the original invoice
-                        return (<>
+                        if (!linked) return (<>
                           <span style={{ fontSize: 12, color: "#374151" }}>
-                            {base.item || "—"}
-                            {base.qty && base.qty !== "1" && (
-                              <span style={{ color: "#94a3b8", marginLeft: 4 }}>×{base.qty}</span>
+                            {instalmentItemText(s)}
+                            {s.qty && s.qty !== "1" && !/\(x\d+\)/i.test(String(s.item || "")) && (
+                              <span style={{ color: "#94a3b8", marginLeft: 4 }}>×{s.qty}</span>
                             )}
                           </span>
-                          {linked && (
-                            <div title="The first invoice of this order" style={{ marginTop: 3, fontSize: 10, fontWeight: 700, color: instColor, whiteSpace: "nowrap" }}>
-                              🧾 Original {fyCountMap[first.id] || first.id} · {fmtDateForSale(first)}{first.id === s.id ? " (this)" : ""}
-                            </div>
+                          {listPriceNote(s, shop) && (
+                            <div style={{ fontSize: 10, color: "#c3cddb", marginTop: 1, whiteSpace: "nowrap", fontFamily: "DM Mono,monospace" }}>{listPriceNote(s, shop)}</div>
                           )}
+                        </>);
+                        const ordered = linkedOrdered(instGroup, instalmentTagType);
+                        const first = ordered.find(x => instalmentTagType(x) === "advance") || ordered[0];
+                        const ownCore = first.id !== s.id ? itemCore(s.item) : "";
+                        const origCore = itemCore(first.item);
+                        const isPlaceholder = !ownCore || /^(sale|advance|part payment|final payment|advance payment)$/.test(ownCore);
+                        const ownExtra = !isPlaceholder && ownCore !== origCore && !origCore.includes(ownCore) && !ownCore.includes(origCore);   // this payment adds something not on the original invoice
+                        return (<>
+                          <span style={{ fontSize: 12, color: "#374151" }}>
+                            {showItem(first.item) || "—"}
+                            {first.qty && first.qty !== "1" && !/\(x\d+\)/i.test(String(first.item || "")) && (
+                              <span style={{ color: "#94a3b8", marginLeft: 4 }}>×{first.qty}</span>
+                            )}
+                          </span>
+                          <div title="The first invoice of this order" style={{ marginTop: 3, fontSize: 10, fontWeight: 700, color: instColor, whiteSpace: "nowrap" }}>
+                            🧾 Original {fyCountMap[first.id] || first.id} · {fmtDateForSale(first)}{first.id === s.id ? " (this)" : ""}
+                          </div>
                           {ownExtra && (
-                            <div style={{ marginTop: 2, fontSize: 10.5, color: "#475569" }}>+ this payment: {s.item}</div>
+                            <div style={{ marginTop: 2, fontSize: 10.5, color: "#475569" }}>+ this payment: {showItem(s.item)}</div>
                           )}
-                          {listPriceNote(base, shop) && (
-                            <div style={{ fontSize: 10, color: "#c3cddb", marginTop: 1, whiteSpace: "nowrap", fontFamily: "DM Mono,monospace" }}>{listPriceNote(base, shop)}</div>
+                          {listPriceNote(first, shop) && (
+                            <div style={{ fontSize: 10, color: "#c3cddb", marginTop: 1, whiteSpace: "nowrap", fontFamily: "DM Mono,monospace" }}>{listPriceNote(first, shop)}</div>
                           )}
                         </>);
                       })()}
@@ -2574,8 +2687,13 @@ We hope you enjoy your purchase! 💜
                             // For advance sale: use the group-level totals already computed
                             // above (instGroup/totalPaid/balance), which correctly include
                             // any untagged transactions swept into this deal.
+                            // Earlier payments of the same deal (oldest first), shown small and faded under this row's amount,
+                            // and the balance still to pay on the deal's latest row (the Advance row already shows it).
+                            const _orderedGrp = isInstalment ? instGroup.map((x, i) => [x, i]).sort((a, b) => (a[0].date || "").localeCompare(b[0].date || "") || a[1] - b[1]).map(o => o[0]) : [];
+                            const _myIdx = _orderedGrp.findIndex(x => x.id === s.id);
+                            const isLatestInGroup = isInstalment && _myIdx >= 0 && _myIdx === _orderedGrp.length - 1;
                             let balanceBlock = null;
-                            if (showInstalmentSummary) {
+                            if (showInstalmentSummary || (isLatestInGroup && expectedTotal > 0 && !isActuallyFullyPaid)) {
                               if (expectedTotal > 0) {
                                 balanceBlock = (
                                   <div style={{marginTop:2,textAlign:"right"}}>
@@ -2609,6 +2727,38 @@ We hope you enjoy your purchase! 💜
                               );
                             }
 
+                            // Discount given on a fully paid sale / deal: what was typed as a discount, else noted in the remarks,
+                            // else the gap between the price-list price and what was actually paid.
+                            let discNode = null;
+                              const grpFull = isInstalment && isActuallyFullyPaid && isLatestInGroup;
+                              const singleFull = !isInstalment;
+                              if (grpFull || singleFull) {
+                                const members = isInstalment ? instGroup : [s];
+                                const fieldDisc = members.reduce((a, x) => a + (Number(x.discount) || 0), 0);
+                                const noteDisc = members.reduce((a, x) => Math.max(a, remarkDiscount(x)), 0);
+                                let gapDisc = 0, listTxt = "";
+                                const src = isInstalment ? (advanceSaleInGroup || s) : s;
+                                const lr = listPriceOf(src, shop?.id);
+                                if (lr && lr.hit === lr.count && !(Number(s.taxRate) > 0)) {
+                                  const paidItems = isInstalment ? totalPaid : (Number(s.amount) || 0) - (Number(s.otherCharges) || 0);
+                                  const listAll = lr.total + (isInstalment ? (lr.delivery || 0) : 0);
+                                  gapDisc = Math.round((listAll - paidItems) * 100) / 100;
+                                  listTxt = fmtVal(listAll) + " − " + fmtVal(paidItems);
+                                }
+                                const disc = fieldDisc > 0.5 ? fieldDisc : (noteDisc > 0.5 ? noteDisc : (gapDisc > 0.5 ? gapDisc : 0));
+                                if (disc > 0.5) {
+                                  discNode = (
+                                    <>
+                                      {singleFull && <div style={{marginTop:2,fontSize:10,fontWeight:800,color:"#059669",whiteSpace:"nowrap"}}>✅ Fully Paid</div>}
+                                      <div title={listTxt ? "Price list " + listTxt : "Discount given on this sale"}
+                                        style={{marginTop:2,fontSize:10,fontWeight:800,color:"#b45309",background:"#fffbeb",border:"1px solid #fde68a",borderRadius:999,padding:"0 7px",whiteSpace:"nowrap"}}>
+                                        🏷 Discount {fmtVal(disc)}
+                                      </div>
+                                    </>
+                                  );
+                                }
+                              }
+
                             return (<>
                               {(() => {
                                 // ROS India: admin-verified sale → staff cannot change the amount
@@ -2627,12 +2777,13 @@ We hope you enjoy your purchase! 💜
                                 <div style={{ fontSize: 10, color: "#d97706", whiteSpace: "nowrap" }}>was {fmtVal(orig)}</div>
                               )}
                               {balanceBlock}
+                              {discNode}
                               {isInstalment && instGroup.length > 1 && (() => {
                                 // every payment of this order, in time order, with its date and amount (this row in bold)
                                 const ordered = linkedOrdered(instGroup, instalmentTagType);
                                 const roleOf = (x) => ({ advance: "Advance", part: "Part", final: "Final" }[instalmentTagType(x)] || "Payment");
                                 return (
-                                  <div style={{ marginTop: 4, paddingTop: 3, borderTop: "1px dashed #e2e8f0", minWidth: 130 }}>
+                                  <div title="All payments of this order" style={{ marginTop: 4, paddingTop: 3, borderTop: "1px dashed #e2e8f0", minWidth: 130 }}>
                                     {ordered.map(x => (
                                       <div key={x.id} style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 9.5, whiteSpace: "nowrap",
                                         fontWeight: x.id === s.id ? 800 : 500, color: x.id === s.id ? "#0f172a" : "#64748b" }}>
@@ -3202,7 +3353,7 @@ Thank you for your cooperation and for shopping with ${signOff}.`;
         {sortedSales.length > 0 && (
           <div style={{
             display: "flex", alignItems: "center", justifyContent: "space-between",
-            padding: "10px 20px", borderTop: "1px solid #f1f5f9", background: "#f8fafc",
+            padding: "10px 20px", borderTop: "1px solid #e2e8f0", background: "transparent",
           }}>
             <span style={{ fontSize: 12, color: "#94a3b8", marginLeft: "auto" }}>
               {sortedSales.length} record{sortedSales.length !== 1 ? "s" : ""}
@@ -3216,6 +3367,48 @@ Thank you for your cooperation and for shopping with ${signOff}.`;
           </div>
         )}
       </div>
+
+      {/* Left/right scroll bar that stays at the bottom of the screen while the table is in view */}
+      <div ref={tblBarSlotRef} style={{ height: 18, marginTop: 4, display: "none" }}>
+        <div ref={tblBarRef} title="Scroll the table left / right"
+          style={{ position: "relative", zIndex: 30, overflowX: "scroll", overflowY: "hidden", height: 18, width: "100%", boxSizing: "border-box",
+            background: "rgba(255,255,255,0.97)", borderRadius: 9, border: "1px solid #e2e8f0", boxShadow: "0 -2px 10px rgba(15,23,42,0.10)" }}>
+          <div ref={tblBarInnerRef} style={{ height: 1 }} />
+        </div>
+      </div>
+
+      {/* Guide for new staff: what the card colours mean */}
+      <details open style={{ marginTop: 14, background: "white", border: "1px solid #f1f5f9", borderRadius: 14, padding: "12px 18px", boxShadow: "0 2px 12px rgba(0,0,0,0.04)" }}>
+        <summary style={{ cursor: "pointer", fontSize: 12, fontWeight: 800, color: "#475569", textTransform: "uppercase", letterSpacing: "0.06em" }}>
+          🎨 How to read the card colours
+        </summary>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 10, marginTop: 12 }}>
+          {[
+            [PAY_KIND.FULL.color, "Green — Full payment", "The customer paid the whole amount in one go."],
+            [PAY_KIND.ADVANCE.color, "Blue — First payment (Advance)", "The customer paid part of the amount first. The balance is still to come."],
+            [PAY_KIND.PART.color, "Orange — Part payment", "Another instalment towards the same order. Check the balance on the row."],
+            [PAY_KIND.FINAL.color, "Pink — Final payment", "The last instalment that completes the order."],
+            ["#8b5cf6", "Purple — Awaiting details", "A bank payment was recorded but the customer and items are not added yet. Press “Add details”."],
+            ["#dc2626", "Red — Recheck", "This sale was marked for rechecking. Red always comes first."],
+          ].map(([col, title, text]) => (
+            <div key={title} style={{ display: "flex", gap: 10, alignItems: "stretch" }}>
+              <div style={{ width: 5, borderRadius: 3, background: col, flexShrink: 0 }} />
+              <div>
+                <div style={{ fontSize: 12.5, fontWeight: 800, color: "#0f172a" }}>{title}</div>
+                <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 1, lineHeight: 1.4 }}>{text}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px dashed #e2e8f0", fontSize: 11.5, color: "#64748b", lineHeight: 1.55 }}>
+          <b style={{ color: "#475569" }}>Tips:</b> on Blue and Orange cards the coloured part of the edge shows how much of the order has been paid so far — a full edge means fully paid.
+          Hover over one card to light up all the other payments of the same order. Click a colour above the table to see only that payment type. On a linked order every card shows the original invoice (🧾 Original) and the list of all its payments with dates. After a return, the refunded amount and “Exchange pending” show under the status.
+        </div>
+      </details>
+
+      {showCleanup && (
+        <ItemNameCleanup sales={sales} accent={accent} onApply={onApplyItemRename} onClose={() => setShowCleanup(false)} />
+      )}
 
       {/* ══════════════════════════════════════════════════════════
           PENDING REPORT MODAL
@@ -3361,14 +3554,14 @@ Thank you for your cooperation and for shopping with ${signOff}.`;
 
             const itemCellInner = s._grouped
               ? `<span style="background:#e0e7ff;color:#4338ca;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700">🔗 ${s._linkedCount} linked</span>`
-                + `<div style="margin-top:4px">` + (s._grp||[]).map(x=>`<div style="font-size:11px;margin-bottom:2px">• ${x.item||"—"}</div>`).join("") + `</div>`
+                + `<div style="margin-top:4px">` + (s._grp||[]).map(x=>`<div style="font-size:11px;margin-bottom:2px">• ${showItem(x.item)||"—"}</div>`).join("") + `</div>`
                 + (()=>{
                     const addrs = Array.from(new Set((s._grp||[]).map(x=>(x.address||"").trim()).filter(Boolean)));
                     const rmks = Array.from(new Set((s._grp||[]).map(x=>(x.rem||x.remarks||"").trim()).filter(Boolean)));
                     return addrs.map(a=>`<div style="font-size:10px;color:#94a3b8;margin-top:3px">📍 ${a}</div>`).join("")
                       + rmks.map(r=>`<div style="font-size:10px;color:#94a3b8;margin-top:2px;font-style:italic">📝 ${r}</div>`).join("");
                   })()
-              : (s.item||"—");
+              : (showItem(s.item)||"—");
 
             // One HTML string per possible column — only the ones the user
             // (and the privacy rules in colOn) left switched on get joined
@@ -3606,7 +3799,7 @@ Thank you for your cooperation and for shopping with ${signOff}.`;
                               </span>
                               <div style={{marginTop:4}}>
                                 {(s._grp||[]).map(x=>(
-                                  <div key={x.id} style={{fontSize:11,marginBottom:2}}>• {x.item||"—"}{listPriceNote(x, shop)&&<span style={{fontSize:10,color:"#c3cddb",marginLeft:6,whiteSpace:"nowrap",fontFamily:"DM Mono,monospace"}}>{listPriceNote(x, shop)}</span>}</div>
+                                  <div key={x.id} style={{fontSize:11,marginBottom:2}}>• {showItem(x.item)||"—"}{listPriceNote(x, shop)&&<span style={{fontSize:10,color:"#c3cddb",marginLeft:6,whiteSpace:"nowrap",fontFamily:"DM Mono,monospace"}}>{listPriceNote(x, shop)}</span>}</div>
                                 ))}
                               </div>
                               {(() => {
@@ -3622,7 +3815,7 @@ Thank you for your cooperation and for shopping with ${signOff}.`;
                                 </>);
                               })()}
                             </div>
-                          ) : (<>{s.item||"—"}{listPriceNote(s, shop)&&<div style={{fontSize:10,color:"#c3cddb",marginTop:1,whiteSpace:"nowrap",fontFamily:"DM Mono,monospace"}}>{listPriceNote(s, shop)}</div>}</>)}
+                          ) : (<>{showItem(s.item)||"—"}{listPriceNote(s, shop)&&<div style={{fontSize:10,color:"#c3cddb",marginTop:1,whiteSpace:"nowrap",fontFamily:"DM Mono,monospace"}}>{listPriceNote(s, shop)}</div>}</>)}
                         </td>
                         )}
                         {colOn("Amount")&&(
@@ -3715,6 +3908,11 @@ Thank you for your cooperation and for shopping with ${signOff}.`;
           </div>
         );
       })()}
+
+      {wordingOpen && isAdminRole && (
+        <DespatchWordingEditor shop={shop} shopId={shopId} user={user} onClose={() => setWordingOpen(false)}
+          preview={() => buildTrackingMsg({ customer: "Sample Customer", address: "12 Lake View Road, Kochi, Kerala 682001" }, "DTDC", "D1234567890")} />
+      )}
 
       {/* Linked Transactions detail popup — shown when clicking a "🔗 Linked" chip */}
       {linkedGroupView && (
@@ -3849,7 +4047,7 @@ Thank you for your cooperation and for shopping with ${signOff}.`;
                         <span style={{ fontFamily: "DM Mono,monospace", fontWeight: 700, fontSize: 12, color: accent }}>{gs.id}</span>
                         <span style={{ fontSize: 11, color: "#94a3b8" }}>{gs.date || ""}</span>
                       </div>
-                      <div style={{ fontSize: 12, color: "#374151" }}>{gs.item || "—"}</div>
+                      <div style={{ fontSize: 12, color: "#374151" }}>{showItem(gs.item) || "—"}</div>
                       {listPriceNote(gs, shop) && (
                         <div style={{ fontSize: 11, color: "#b4c0d0", marginTop: 1, fontFamily: "DM Mono,monospace" }}>{listPriceNote(gs, shop)}</div>
                       )}
@@ -3939,7 +4137,7 @@ Thank you for your cooperation and for shopping with ${signOff}.`;
                     <div style={{ minWidth: 0 }}>
                       <div style={{ fontWeight: 700, color: "#0f172a" }}>{gs.customer || "Customer"}</div>
                       <div style={{ color: "#64748b", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 220 }}>
-                        {gs.date || ""} · {gs.item || ""}
+                        {gs.date || ""} · {showItem(gs.item) || ""}
                       </div>
                     </div>
                     <div style={{ textAlign: "right", flexShrink: 0, fontWeight: 700, color: "#0f172a", whiteSpace: "nowrap" }}>
@@ -4098,7 +4296,7 @@ Thank you for your cooperation and for shopping with ${signOff}.`;
                       }}>
                       <div style={{ minWidth:0 }}>
                         <div style={{ fontWeight:700, fontSize:12.5, color:"#0f172a" }}>{s.customer||"Customer"}</div>
-                        <div style={{ fontSize:11, color:"#64748b" }}>{s.date} · {s.item||"—"}</div>
+                        <div style={{ fontSize:11, color:"#64748b" }}>{s.date} · {showItem(s.item)||"—"}</div>
                       </div>
                       <div style={{ textAlign:"right", flexShrink:0 }}>
                         <div style={{ fontWeight:800, fontSize:13, color:"#0f172a" }}>{fmt?fmt(shopId,Number(s.amount)||0):s.amount}</div>
