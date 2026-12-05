@@ -455,6 +455,18 @@ const STATUS_ROW_BG = {
 /* ═══════════════════════════════════════════════════════════════════════════
    COMPONENT
    ═══════════════════════════════════════════════════════════════════════════ */
+/* Linked transactions (Advance -> Part -> Final of one order): the transactions in time order, and the ORIGINAL (first) one. */
+const linkedOrdered = (group, tagType) => {
+  const rank = (x) => ({ advance: 0, part: 1, final: 2 }[tagType(x)] ?? 1);
+  return [...group].sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")) || rank(a) - rank(b) || String(a.id).localeCompare(String(b.id)));
+};
+// "Final payment - 20' 4x4 Topper (Adv IN-1)" / "(x1)" / "20 WIG(x1)"  ->  the bare product words, for comparing two item texts
+const itemCore = (t) => String(t || "")
+  .replace(/^(final|part|advance)\s*payment\s*[–—-]\s*/i, "")
+  .replace(/\(\s*adv[^)]*\)/ig, "")
+  .replace(/\(\s*x\s*\d+\s*\)/ig, "")
+  .toLowerCase().replace(new RegExp("[^a-z0-9\\u0d00-\\u0d7f]+", "g"), " ").trim();
+
 /* Price-list price of a sale's items (ROS India / Hairlines UK), shown pale under the item name so it can be
    compared with the amount received. Items not on the list are left out ("+" marks that some are missing). */
 const listPriceNote = (sale, shop) => {
@@ -2493,18 +2505,37 @@ We hope you enjoy your purchase! 💜
                       )}
                     </td>
                     )}
-                    {/* Item */}
+                    {/* Item — on a linked order every transaction shows the ORIGINAL (first) invoice's items, with that invoice's number and date */}
                     {showCol("Item") && (
                     <td style={{ padding: "12px 16px" }}>
-                      <span style={{ fontSize: 12, color: "#374151" }}>
-                        {s.item || "—"}
-                        {s.qty && s.qty !== "1" && (
-                          <span style={{ color: "#94a3b8", marginLeft: 4 }}>×{s.qty}</span>
-                        )}
-                      </span>
-                      {listPriceNote(s, shop) && (
-                        <div style={{ fontSize: 10, color: "#c3cddb", marginTop: 1, whiteSpace: "nowrap", fontFamily: "DM Mono,monospace" }}>{listPriceNote(s, shop)}</div>
-                      )}
+                      {(() => {
+                        const linked = isInstalment && instGroup.length > 1;
+                        const ordered = linked ? linkedOrdered(instGroup, instalmentTagType) : [];
+                        const first = linked ? (ordered.find(x => instalmentTagType(x) === "advance") || ordered[0]) : null;
+                        const base = linked ? first : s;
+                        const ownCore = linked && first.id !== s.id ? itemCore(s.item) : "";
+                        const origCore = linked ? itemCore(first.item) : "";
+                        const ownExtra = ownCore && ownCore !== origCore && !origCore.includes(ownCore) && !ownCore.includes(origCore);   // this payment adds something not on the original invoice
+                        return (<>
+                          <span style={{ fontSize: 12, color: "#374151" }}>
+                            {base.item || "—"}
+                            {base.qty && base.qty !== "1" && (
+                              <span style={{ color: "#94a3b8", marginLeft: 4 }}>×{base.qty}</span>
+                            )}
+                          </span>
+                          {linked && (
+                            <div title="The first invoice of this order" style={{ marginTop: 3, fontSize: 10, fontWeight: 700, color: instColor, whiteSpace: "nowrap" }}>
+                              🧾 Original {fyCountMap[first.id] || first.id} · {fmtDateForSale(first)}{first.id === s.id ? " (this)" : ""}
+                            </div>
+                          )}
+                          {ownExtra && (
+                            <div style={{ marginTop: 2, fontSize: 10.5, color: "#475569" }}>+ this payment: {s.item}</div>
+                          )}
+                          {listPriceNote(base, shop) && (
+                            <div style={{ fontSize: 10, color: "#c3cddb", marginTop: 1, whiteSpace: "nowrap", fontFamily: "DM Mono,monospace" }}>{listPriceNote(base, shop)}</div>
+                          )}
+                        </>);
+                      })()}
                     </td>
                     )}
                     {/* Amount — inline editable */}
@@ -2596,6 +2627,26 @@ We hope you enjoy your purchase! 💜
                                 <div style={{ fontSize: 10, color: "#d97706", whiteSpace: "nowrap" }}>was {fmtVal(orig)}</div>
                               )}
                               {balanceBlock}
+                              {isInstalment && instGroup.length > 1 && (() => {
+                                // every payment of this order, in time order, with its date and amount (this row in bold)
+                                const ordered = linkedOrdered(instGroup, instalmentTagType);
+                                const roleOf = (x) => ({ advance: "Advance", part: "Part", final: "Final" }[instalmentTagType(x)] || "Payment");
+                                return (
+                                  <div style={{ marginTop: 4, paddingTop: 3, borderTop: "1px dashed #e2e8f0", minWidth: 130 }}>
+                                    {ordered.map(x => (
+                                      <div key={x.id} style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 9.5, whiteSpace: "nowrap",
+                                        fontWeight: x.id === s.id ? 800 : 500, color: x.id === s.id ? "#0f172a" : "#64748b" }}>
+                                        <span>{roleOf(x)} · {fmtDateForSale(x)}</span>
+                                        <span style={{ fontFamily: "DM Mono,monospace" }}>{fmtVal(Number(x.amount) || 0)}</span>
+                                      </div>
+                                    ))}
+                                    <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 10, fontWeight: 800, whiteSpace: "nowrap", color: "#0f172a", marginTop: 2, paddingTop: 2, borderTop: "1px solid #f1f5f9" }}>
+                                      <span>Paid</span>
+                                      <span style={{ fontFamily: "DM Mono,monospace" }}>{fmtVal(totalPaid)}</span>
+                                    </div>
+                                  </div>
+                                );
+                              })()}
                             </>);
                           })()}
                         </div>
