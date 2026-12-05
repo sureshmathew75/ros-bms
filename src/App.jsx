@@ -20509,6 +20509,10 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
     return {expected,source,prior,advanceId:adv.id,parts:group.length-2};
   };
   const _openDeal=openDealInfo();
+  // Adding details to a bank payment that belongs to an earlier order (same customer name + phone as an open Advance): no items are needed —
+  // they are already on that order. The payment is saved as its Final payment (or a Part payment while a balance would remain).
+  const _linkBal=(_c&&_openDeal)?parseFloat((_openDeal.expected-_openDeal.prior-(Number(_c.amount)||0)).toFixed(2)):0;
+  const _linkType=(_c&&_openDeal)?(_linkBal<=0.5?"FINAL":"PART"):null;
   const _deal=(_openDeal&&(form.paymentType==="PART"||form.paymentType==="FINAL"))?_openDeal:null;
   // Suggested payment type from the amounts (only once something has been received).
   const _suggest=(!_ps||!(receivedTotal>0))?null
@@ -20567,7 +20571,13 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
     }
     if(_c){
       if(!form.customer.trim()){showAlert("Please enter who this payment was for (the customer's name).");return;}
-      if(!lines.some(l=>l.name.trim())){showAlert("Please add what was bought (at least one item).");return;}
+      if(!lines.some(l=>l.name.trim())){
+        if(_openDeal&&_linkType){
+          showConfirm("This customer has an open order ("+_openDeal.advanceId+"). Is this payment for that order?\n\nYes = save it as a "+(_linkType==="FINAL"?"Final":"Part")+" payment of that order — no items need to be added.").then(ok=>{if(ok) saveAsLinkedPayment();});
+          return;
+        }
+        showAlert("Please add what was bought (at least one item).");return;
+      }
       if(Math.abs(receivedTotal-Number(_c.amount))>0.5){
         showAlert("The amounts received on the item rows must add up to the bank payment of "+shop.symbol+Number(_c.amount).toLocaleString()+" — they add up to "+shop.symbol+receivedTotal.toLocaleString()+" now.");
         return;
@@ -20641,6 +20651,20 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
     // An Advance with nothing left to pay (received covers the expected total) is a fully paid sale — save it as Full.
     const _toFull=_ps&&_payType==="ADVANCE"&&receivedTotal>0&&((Number(_expOut)>0?Number(_expOut):grandTotal)-receivedTotal)<=0.5;
     (_c&&onComplete?onComplete:onSave)({...form,paymentType:_toFull?"FULL":_payType,expectedTotal:_toFull?"":_expOut,remarks:_remarksOut,item:combinedItem,qty:String(combinedQty),amount:(_c&&Math.abs(entryAmount-Number(_c.amount))<=0.5)?Number(_c.amount):entryAmount,saleLines:_outLines,discount:(_ps&&_recvMode)?0:discountAmt,otherCharges:(_ps&&_recvMode)?0:otherChargesAmt,taxRate:(_ps&&_recvMode)?0:form.taxRate,otherChargesLabel:form.otherChargesLabel,address:form.address||"",paidBy:form.paidBy||"",paymentMethod:(form.paymentMethod||"").trim(),purInvNo:form.purInvNo||"",purInvDate:form.purInvDate||"",purAmount:purAmt,trackingNo:form.trackingNo||"",deliveryDate:form.deliveryDate||"",deliveryTime:form.deliveryTime||"",dispatchFrom:form.dispatchFrom||""});
+  };
+
+  // Save the bank payment as a Final / Part payment of the customer's open order, with no items of its own.
+  const saveAsLinkedPayment=()=>{
+    if(!_c||!_openDeal||!_linkType) return;
+    if(form.date && form.date>localTodayISO()){showAlert("Sale date can't be in the future. Please pick today's date or an earlier one.");return;}
+    if(!form.customer.trim()){showAlert("Please enter who this payment was for (the customer's name).");return;}
+    if(_linkBal<-0.5){showAlert("This payment is "+shop.symbol+Math.abs(_linkBal).toLocaleString()+" more than the balance still due on the earlier order ("+_openDeal.advanceId+"). Please check the amount.");return;}
+    if(shopId==="ros-india"&&INDIA_ACCT_PAYS.includes(form.payBy)){
+      if(!form.paymentMethod||!form.paymentMethod.trim()){showAlert("Please select how the payment was made — UPI, Bank Transfer, International, or Other.");return;}
+      if(!form.paidBy||!form.paidBy.trim()){showAlert("Please enter who made the payment (Paid By).");return;}
+    }
+    const _note=(_linkType==="FINAL"?"Final":"Part")+" payment of order "+_openDeal.advanceId;
+    onComplete&&onComplete({...form,paymentType:_linkType,expectedTotal:"",remarks:[form.remarks,_note].filter(x=>x&&String(x).trim()).join(" | "),item:"",qty:"1",amount:Number(_c.amount),saleLines:[],discount:0,otherCharges:0,taxRate:0,otherChargesLabel:form.otherChargesLabel,address:form.address||"",paidBy:form.paidBy||"",paymentMethod:(form.paymentMethod||"").trim(),purInvNo:form.purInvNo||"",purInvDate:form.purInvDate||"",purAmount:parseFloat(form.purAmount)||0,trackingNo:form.trackingNo||"",deliveryDate:form.deliveryDate||"",deliveryTime:form.deliveryTime||"",dispatchFrom:form.dispatchFrom||""});
   };
 
   const rosieFilledLines = lines.filter(l=>l.name.trim());
@@ -20858,6 +20882,27 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
                 </div>
               </div>
             </div>
+
+            {/* Payment for an earlier order: no items needed */}
+            {_c&&_openDeal&&_linkType&&(()=>{
+              const _adv=(sales||[]).find(x=>x.id===_openDeal.advanceId);
+              const _nm=_adv?String(_adv.item||"").replace(/\s*\(\s*x1\s*\)/ig,"").trim():"";
+              const _f=n=>shop.symbol+Number(n).toLocaleString();
+              return(
+                <div style={{margin:"0 0 14px",padding:"13px 15px",borderRadius:12,background:"#eff6ff",border:"1px solid #bfdbfe"}}>
+                  <div style={{fontSize:13,fontWeight:800,color:"#1e40af"}}>🔗 Is this payment for an earlier order?</div>
+                  <div style={{fontSize:12,color:"#1e3a8a",marginTop:5,lineHeight:1.55}}>
+                    {form.customer} has an open order: <b>{_openDeal.advanceId}</b>{_nm?(" · "+_nm):""}.<br/>
+                    Order total {_f(_openDeal.expected)} · received so far {_f(_openDeal.prior)} · this payment {_f(Number(_c.amount)||0)} · balance after this {_f(Math.max(_linkBal,0))}
+                  </div>
+                  <button type="button" onClick={saveAsLinkedPayment}
+                    style={{marginTop:10,padding:"9px 16px",borderRadius:9,border:"none",background:"#2563eb",color:"white",fontWeight:800,fontSize:13,cursor:"pointer",fontFamily:"inherit"}}>
+                    ✅ Yes — save as {_linkType==="FINAL"?"Final":"Part"} payment (no items needed)
+                  </button>
+                  <div style={{fontSize:11,color:"#475569",marginTop:6}}>The items stay on the original order. If this is a different purchase, add the items below instead.</div>
+                </div>
+              );
+            })()}
 
             {/* Items */}
             {_ps&&(<SaleNotebook topSlot={quickPickUI} shopId={shopId} shop={shop} lines={lines} rowAmts={rowAmts} recvAmts={recvAmts} showHint={!["PART","FINAL"].includes(form.paymentType||"FULL")&&!(Number(form.taxRate)>0)} rosieRefs={rosieFieldRefs}
