@@ -18460,7 +18460,8 @@ const EditSaleForm=({shopId,shop,sale,onSave,onClose,customers=[],allSales=[],is
     if(!(expected>0)) return null;
     return {expected,prior,advLabel:adv.id,others:group.filter(x=>x.id!==sale.id).length};
   })();
-  const _isDealDisc=!!dealInfo&&(form.paymentType==="PART"||form.paymentType==="FINAL");
+  // A discount can be given on an Advance too (admin): it lowers that deal's Expected Total, exactly like on a Part / Final payment.
+  const _isDealDisc=!!dealInfo&&(form.paymentType==="PART"||form.paymentType==="FINAL"||(form.paymentType==="ADVANCE"&&!isStaff));
   const itemsSubtotal=parseFloat(rowAmts.reduce((a,x)=>a+x,0).toFixed(2));
   // On a Part / Final payment the discount is taken off the deal (see below), not off this payment's own sale total.
   const discountAmt=_isDealDisc?0:(parseFloat(form.discount)||0);
@@ -18473,7 +18474,7 @@ const EditSaleForm=({shopId,shop,sale,onSave,onClose,customers=[],allSales=[],is
   const viewLines=editLines.map((l,i)=>({...l,id:l._k,recv:recvAuto?(autoRecv(i)?String(autoRecv(i)):""):(l.recv===undefined?"":l.recv)}));
   // Discount on a Part / Final payment: it lowers what is still expected on the deal. The Advance's Expected Total is lowered by the same amount when saved,
   // so every balance in the app agrees; the discount itself is kept on this payment's row. _origDisc = what this row already had saved.
-  const _origDisc=["PART","FINAL"].includes(inferPaymentType(sale))?(parseFloat(sale.discount)||0):0;
+  const _origDisc=["ADVANCE","PART","FINAL"].includes(inferPaymentType(sale))?(parseFloat(sale.discount)||0):0;
   const _dealDiscAmt=_isDealDisc?Math.max(0,parseFloat(form.discount)||0):0;
   const _agreed=dealInfo?parseFloat((dealInfo.expected+(_isDealDisc?_origDisc:0)).toFixed(2)):0;
   const _calc=dealInfo
@@ -18485,7 +18486,7 @@ const EditSaleForm=({shopId,shop,sale,onSave,onClose,customers=[],allSales=[],is
       <PaymentTypeControl value={form.paymentType} onChange={v=>{
         setMoneyDirty(true);
         setForm(f=>({...f,paymentType:v,expectedTotal:(v==="ADVANCE"&&!(Number(f.expectedTotal)>0)&&grandTotal>0)?String(grandTotal):f.expectedTotal,
-          ...(((v==="PART"||v==="FINAL")&&!["PART","FINAL"].includes(inferPaymentType(sale)))?{discount:""}:null)}));
+          ...((["ADVANCE","PART","FINAL"].includes(v)&&!["ADVANCE","PART","FINAL"].includes(inferPaymentType(sale)))?{discount:""}:null)}));
       }} accent={shop.accent}/>
     </div>
     {form.paymentType==="ADVANCE"&&(
@@ -18497,6 +18498,18 @@ const EditSaleForm=({shopId,shop,sale,onSave,onClose,customers=[],allSales=[],is
         <p style={{margin:"4px 0 0",fontSize:11,color:"#92400e"}}>
           Total amount across all instalments. Used to calculate balance.
         </p>
+        {_isDealDisc&&(
+          <div style={{marginTop:10,paddingTop:10,borderTop:"1px dashed #fde68a"}}>
+            <label style={{...lbl,color:"#92400e"}}>🏷️ Discount ({shop.symbol})</label>
+            <input type="number" onWheel={e=>e.target.blur()} value={form.discount||""} onChange={e=>{setMoneyDirty(true);set("discount",e.target.value);}}
+              placeholder="0.00" style={{...inp,border:"1.5px solid #fbbf24",background:"white"}} onFocus={fo} onBlur={bl}/>
+            <p style={{margin:"4px 0 0",fontSize:11,color:"#92400e"}}>
+              {_dealDiscAmt>0
+                ?("Agreed total "+_moneyFmt(_agreed)+" − discount "+_moneyFmt(_dealDiscAmt)+" = "+_moneyFmt(_agreed-_dealDiscAmt)+" — the Expected Total is lowered to this when you save.")
+                :"Optional — a discount lowers the Expected Total, so the balance is worked out on the discounted price."}
+            </p>
+          </div>
+        )}
       </div>
     )}
   </>);
@@ -18715,7 +18728,7 @@ const EditSaleForm=({shopId,shop,sale,onSave,onClose,customers=[],allSales=[],is
           onRemove={removeLine} onAdd={addLine}
           calc={_calc} other={form.otherCharges} discount={form.discount}
           onOther={v=>{setMoneyDirty(true);set("otherCharges",v);}} onDiscount={v=>{setMoneyDirty(true);set("discount",v);}}
-          dealDiscount={_isDealDisc&&!isStaff?form.discount:undefined} onDealDiscount={_isDealDisc&&!isStaff?(v=>{setMoneyDirty(true);set("discount",v);}):undefined}
+          dealDiscount={_isDealDisc&&!isStaff&&form.paymentType!=="ADVANCE"?form.discount:undefined} onDealDiscount={_isDealDisc&&!isStaff&&form.paymentType!=="ADVANCE"?(v=>{setMoneyDirty(true);set("discount",v);}):undefined}
           taxRate={Number(form.taxRate)||0} onTax={r=>{setMoneyDirty(true);set("taxRate",Number(r));}}/>
         <div style={{background:"#f8fafc",borderRadius:12,padding:"11px 12px",marginBottom:12,border:"1px solid #f1f5f9"}}>
           {editTypeBanner}
@@ -19131,6 +19144,7 @@ const EditSaleForm=({shopId,shop,sale,onSave,onClose,customers=[],allSales=[],is
               const _newExp=parseFloat((dealInfo.expected+_origDisc-_dealDiscAmt).toFixed(2));
               if(!(_newExp>0)){showAlert("The discount can't be as large as the whole sale total.");return;}
               _advAdjust={id:dealInfo.advLabel,expectedTotal:String(_newExp)};
+              if(form.paymentType==="ADVANCE") _expOut=String(_newExp);   // this IS the Advance: its own Expected Total is saved with it
               _remOut=[_remOut,"Discount "+_moneyFmt(_dealDiscAmt)+" given on this "+(form.paymentType==="FINAL"?"final":"part")+" payment — sale total "+_moneyFmt(_agreed)+" → "+_moneyFmt(_newExp)].filter(x=>x&&String(x).trim()).join(" | ");
             }
             // Item changed with "Change item": a Price note keeps the dispatch short-payment check quiet, and the item text follows the new name.
