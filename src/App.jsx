@@ -458,6 +458,22 @@ const findInstalmentGroupIds=(sale,allSales)=>{
   return Array.from(new Set([...autoIds, ...manualIds]));
 };
 
+/* A payment that is linked to an earlier transaction (Part / Final / manual link) but has no item of its own takes the ORIGINAL order's item.
+   Display only — nothing is saved from this. Returns null when the sale has its own item, is not linked, or no linked sale has an item. */
+const _isBlankItem=(t)=>{const x=String(t==null?"":t).trim();return !x||x==="—"||x==="-"||/^sale$/i.test(x);};
+const originalItemOf=(sale,allSales)=>{
+  if(!sale||!_isBlankItem(sale.item)) return null;
+  const ids=findInstalmentGroupIds(sale,allSales);
+  if(!ids||ids.length<2) return null;
+  const grp=(allSales||[]).filter(x=>ids.includes(x.id)&&x.id!==sale.id&&!_isBlankItem(x.item));
+  if(!grp.length) return null;
+  const first=grp.find(x=>inferPaymentType(x)==="ADVANCE")||[...grp].sort((a,b)=>String(a.date||"").localeCompare(String(b.date||"")))[0];
+  const text=String(first.item||"").replace(/^(final|part|advance)\s*payment\s*[–—-]\s*/i,"").replace(/\(\s*adv[^)]*\)/ig,"").trim();
+  const name=text.replace(/\s*\(\s*x\s*\d+\s*\)/ig,"").trim();
+  if(!name) return null;
+  return {sale:first,text,name};
+};
+
 /* Outstanding balance for a group of sale IDs, based on the Expected
    Total set on whichever sale in the group is tagged Advance. Returns
    null if no Expected Total is set (nothing to check against). */
@@ -8176,6 +8192,11 @@ const ShopDashboard=({shopId,onBack,user,onLogout,salesData,setSalesData,custome
         merged = { ...merged, ful: "FULFILLED", status: "FULFILLED" };
       }
     }
+    // A sale that now has its customer and its items (or is linked to an earlier order) is no longer "Awaiting Details".
+    if(String(merged.tag||"").includes(AWAITING_TAG)){
+      const _prev=(sales||[]).find(x=>x.id===merged.id)||{};
+      if(!isAwaitingDetails({..._prev,...merged})) merged={...merged,tag:joinTags(parseTags(merged.tag).filter(t=>t!==AWAITING_TAG))};
+    }
     // Update UI instantly so sales list reflects new status immediately
     setSalesData(prev=>({...prev,[shopId]:(prev[shopId]||[]).map(x=>x.id===merged.id?{...x,...merged}:x)}));
     setModal(null);setEditRow(null);
@@ -12035,9 +12056,10 @@ return(
                 const legacySubtotal=taxRatePct>0&&selRow.taxInclusive!==false
                   ? parseFloat((grandTotal/(1+taxRatePct/100)).toFixed(2))
                   : grandTotal;
+                const _og=hasLines?null:originalItemOf(selRow,sales);
                 const displayLines=hasLines
                   ? selRow.saleLines
-                  : parseLegacyItems(selRow.item,selRow.qty,legacySubtotal);
+                  : parseLegacyItems(_og?_og.text:selRow.item,selRow.qty,legacySubtotal);
                 const hasEstimated=!hasLines&&displayLines.some(l=>l.estimated);
                 return(
                   <div style={{border:"1px solid #e2e8f0",borderRadius:14,overflow:"hidden",marginBottom:20}}>
@@ -12045,6 +12067,11 @@ return(
                       <span style={{fontWeight:800,fontSize:14,color:"#0f172a"}}>Line Items</span>
                       <span style={{fontSize:12,color:"#94a3b8"}}>{displayLines.length} item{displayLines.length!==1?"s":""}</span>
                     </div>
+                    {_og&&(
+                      <div style={{padding:"8px 14px",background:"#eff6ff",borderBottom:"1px solid #bfdbfe",fontSize:11,fontWeight:600,color:"#1e40af"}}>
+                        🔗 Item of the original invoice {_og.sale.id}{_og.sale.date?(" · "+String(_og.sale.date).slice(0,10).split("-").reverse().join("/")):""} — this payment belongs to that order.
+                      </div>
+                    )}
                     {hasEstimated&&(
                       <div style={{padding:"8px 14px",background:"#fffbeb",borderBottom:"1px solid #fde68a",display:"flex",alignItems:"center",gap:8}}>
                         <span style={{fontSize:13}}>⚠️</span>
@@ -12119,7 +12146,7 @@ return(
                 <div style={{border:"1px solid #e2e8f0",borderRadius:14,padding:"14px 16px"}}>
                   <p style={{margin:"0 0 8px",fontSize:11,fontWeight:800,color:"#64748b",textTransform:"uppercase",letterSpacing:"0.05em"}}>Notes</p>
                   <p style={{margin:0,fontSize:13,color:"#64748b",fontStyle:selRow.rem?"normal":"italic"}}>{selRow.rem||"—"}</p>
-                  {selRow.tag&&<div style={{marginTop:10,display:"flex",flexWrap:"wrap",gap:4}}>{parseTags(selRow.tag).map(t=><Badge key={t} l={t}/>)}</div>}
+                  {selRow.tag&&<div style={{marginTop:10,display:"flex",flexWrap:"wrap",gap:4}}>{parseTags(selRow.tag).filter(t=>t!==AWAITING_TAG||isAwaitingDetails(selRow)).map(t=><Badge key={t} l={t}/>)}</div>}
                 </div>
                 {/* totals */}
                 <div style={{border:"1px solid #e2e8f0",borderRadius:14,padding:"14px 16px"}}>
@@ -18343,6 +18370,9 @@ const EditSaleForm=({shopId,shop,sale,onSave,onClose,customers=[],allSales=[],is
   // Sales whose item lines were lost (older saves) but whose item text is "NAME(x1), NAME(x1)" are opened in the
   // notebook too, with the old equal-split prices as a starting point, so an admin can set the real prices.
   const _realLines=Array.isArray(sale.saleLines)&&sale.saleLines.length>0;
+  // A linked payment with no item of its own (e.g. a bank payment linked to an earlier order) shows the ORIGINAL order's item here.
+  const _inhOrig=_realLines?null:originalItemOf(sale,allSales);
+  const _inhName=_inhOrig?_inhOrig.name:"";
   // Old sales with a plain item text (no lines at all) get ONE starter line too, priced so the stored amount is unchanged.
   const _synthLines=(!_realLines&&String(sale.item||"").includes("(x"))
     ?parseLegacyItems(sale.item,sale.qty,Number(sale.amount)||0).map(l=>({name:l.name,qty:String(l.qty),price:String(l.price)}))
@@ -18351,8 +18381,10 @@ const EditSaleForm=({shopId,shop,sale,onSave,onClose,customers=[],allSales=[],is
       const _t=(Number(sale.taxRate)||0)/100;
       const _pre=(sale.taxInclusive!==false&&_t>0)?(Number(sale.amount)||0)/(1+_t):(Number(sale.amount)||0);
       const _items=_pre+(parseFloat(sale.discount)||0)-(parseFloat(sale.otherCharges)||0);
-      const _nm=String(sale.item||"").trim();
-      return [{name:(_nm==="—"||_nm==="-")?"":_nm,qty:String(_q),price:_items?String(parseFloat((_items/_q).toFixed(4))):""}];
+      const _nm0=String(sale.item||"").trim();
+      const _own0=(_nm0==="—"||_nm0==="-")?"":_nm0;
+      const _nm=(_own0&&!/^sale$/i.test(_own0))?_own0:(_inhName||_own0);
+      return [{name:_nm,qty:String(_q),price:_items?String(parseFloat((_items/_q).toFixed(4))):""}];
     })():[]);
   const hasLines=_realLines||_synthLines.length>0;
   const _lines0=_realLines?sale.saleLines:_synthLines;
@@ -18717,6 +18749,11 @@ const EditSaleForm=({shopId,shop,sale,onSave,onClose,customers=[],allSales=[],is
 
       {/* Editable multi-item lines — notebook style (same as New Sale) */}
       {hasLines&&(<>
+        {_inhOrig&&(
+          <div style={{margin:"0 0 10px",padding:"9px 12px",borderRadius:10,background:"#eff6ff",border:"1px solid #bfdbfe",fontSize:12,color:"#1e40af",lineHeight:1.45}}>
+            🔗 <b>Linked order.</b> The item shown is from the original invoice <b>{_inhOrig.sale.id}</b>{_inhOrig.sale.date?(" · "+String(_inhOrig.sale.date).slice(0,10).split("-").reverse().join("/")):""}. Nothing more needs to be added for this payment.
+          </div>
+        )}
         <SaleNotebook shopId={shopId} shop={shop} lines={viewLines} rowAmts={rowAmts} recvAmts={recvAmts}
           showHint={form.paymentType==="FULL"&&!(Number(form.taxRate)>0)} rosieRefs={rosieFieldRefs}
           lockPrice={isStaff}
@@ -19187,6 +19224,11 @@ const EditSaleForm=({shopId,shop,sale,onSave,onClose,customers=[],allSales=[],is
             // An Advance that is the deal's only payment and has no balance left is a fully paid sale — save it as Full.
             const _toFull=_ro&&form.paymentType==="ADVANCE"&&!!dealInfo&&dealInfo.others===0&&_calc.balance<=0.5;
             const _tagOut=_toFull?String(form.tag||"").split(",").map(t=>t.trim()).filter(t=>t&&!["Advance Sale","Part Payment","Final Payment Sale"].includes(t)).join(", "):form.tag;
+            // The original order's item was only shown for convenience: a payment that had no item of its own keeps it blank when saved.
+            if(_inhName){
+              if(Array.isArray(_linesOut)) _linesOut=_linesOut.map(l=>String(l.name||"").trim()===_inhName?{...l,name:""}:l);
+              if(String(_itemOut||"").replace(/\s*\(\s*x\s*\d+\s*\)/ig,"").trim()===_inhName) _itemOut=String(sale.item||"");
+            }
             onSave({...form,...(_toFull?{paymentType:"FULL",tag:_tagOut}:{}),id:(form.invAssigned&&form.invoiceNo)?form.invoiceNo:((shopId==="ros-india"&&new Date(form.date||sale.date||0)>=new Date(2026,3,1)&&!String(sale.id||"").includes("-"))?`IN-${Date.now().toString().slice(-6)}`:sale.id),ful:form.status,pay:form.payBy,shopInvoiceNo:form.shopInvoiceNo||"",paidBy:form.paidBy||"",paymentMethod:(form.paymentMethod||"").trim(),rem:_remOut,amount:_amtOut,item:_itemOut,qty:_qtyOut,taxRate:_taxOut,expectedTotal:_toFull?"":_expOut,phoneSavedOn:form.phoneSavedOn,address:form.address||"",saleLines:_linesOut,discount:_discOut,otherCharges:_othOut,otherChargesLabel:_labelOut,contact:form.contact,phone:form.contact,returnReqDate:form.returnReqDate,returnRcvd:form.returnRcvd,refundAmt:form.refundAmt,refundDate:form.refundDate||"",exchangeDate:form.exchangeDate||"",adjType:form.adjType||"",adjAmt:parseFloat(form.adjAmt)||0,adjDate:form.adjDate||"",adjNote:form.adjNote||"",purInvNo:form.purInvNo||"",purInvDate:form.purInvDate||"",purAmount:purAmt,trackingNo:form.trackingNo||"",deliveryDate:form.deliveryDate||"",deliveryTime:form.deliveryTime||"",...(_advAdjust?{_advAdjust}:{})});
           }}
           ref={editSaveBtnRef}
