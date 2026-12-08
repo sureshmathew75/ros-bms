@@ -4,7 +4,7 @@ import { showAlert, showConfirm } from "./PopupHost";
 import { isAwaitingDetails } from "./awaiting";
 import { dbLoadDispatchLog, dbSaveDispatchEntry } from "../db";
 import { BankBadge, BankIcon, BankMenu } from "./BankLogos";
-import { shortfallForSales, shortfallMessage, listPriceOf, listPriceAmounts } from "../priceList";
+import { shortfallForSales, shortfallMessage, listPriceOf, listPriceAmounts, findListEntry } from "../priceList";
 import ItemNameCleanup from "./ItemNameCleanup";
 import DespatchWordingEditor from "./DespatchWordingEditor";
 import { returnPolicySection, addressCheckSection, inspectionNoticeSection, arrivalLine, despatchSection } from "../despatchMessage";
@@ -500,6 +500,35 @@ const itemCore = (t) => String(t || "")
   .replace(/\(\s*adv[^)]*\)/ig, "")
   .replace(/\(\s*x\s*\d+\s*\)/ig, "")
   .toLowerCase().replace(new RegExp("[^a-z0-9\\u0d00-\\u0d7f]+", "g"), " ").trim();
+
+/* ROS India (admin only): the tax inside what a customer paid, worked out from the price list (Net + 18% GST = Gross).
+   listTaxOf = Net and GST of the sale's items as on the list; a discount comes off the tax first, then off the item price. */
+const _r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const listTaxOf = (sale) => {
+  if (!sale) return null;
+  let lines = Array.isArray(sale.saleLines) && sale.saleLines.length > 0 ? sale.saleLines : null;
+  if (!lines && sale.item) {
+    lines = String(sale.item).split(/\)\s*,\s*/).map(t => {
+      const m = t.match(/^(.*?)\s*\(x(\d+)\)?\s*$/i);
+      return m ? { name: m[1], qty: m[2] } : { name: t.replace(/\)\s*$/, ""), qty: "1" };
+    }).filter(l => l.name.trim());
+  }
+  if (!lines || !lines.length) return null;
+  let net = 0, gst = 0, hit = 0;
+  lines.forEach(l => {
+    const e = findListEntry(l.name, "ros-india");
+    if (!e) return;
+    const q = (l.qty === undefined || l.qty === null || l.qty === "") ? 1 : (parseFloat(l.qty) || 0);
+    net += (Number(e.net) || 0) * q; gst += (Number(e.gst) || 0) * q; hit++;
+  });
+  return hit ? { net: _r2(net), gst: _r2(gst), hit, count: lines.length } : null;
+};
+/* Splits the list value into item price / tax / discount. disc = the discount actually given (0 = none yet). */
+const taxSplit = (lt, disc) => {
+  const G = _r2(lt.net + lt.gst);
+  const d = Math.min(Math.max(Number(disc) || 0, 0), G);
+  return { price: _r2(lt.net - Math.max(0, d - lt.gst)), tax: _r2(Math.max(0, lt.gst - d)), disc: d, total: G };
+};
 
 export default function SalesPanel({
   Badge,
@@ -2828,6 +2857,48 @@ ${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
                           userSelect: "none"
                         }}
                       >{s.verified ? "✓" : "✕"}</span>
+                      {isAdminRole && !isStaff && (() => {
+                        const grp = isInstalment && instGroup.length > 1 ? linkedOrdered(instGroup, instalmentTagType) : [s];
+                        const first = grp.find(x => instalmentTagType(x) === "advance") || grp[0];
+                        const rate = Number(first.taxRate) || 0;
+                        const lt = rate > 0 ? null : listTaxOf(first);
+                        if (rate <= 0 && !lt) return null;
+                        /* one breakdown per order: a later payment of the same order just points to the original invoice */
+                        if (first.id !== s.id) return (
+                          <div title="The tax for this whole order is shown on its original invoice" style={{ marginTop: 5, fontSize: 9.5, color: "#94a3b8", whiteSpace: "nowrap" }}>Tax: see {first.id}</div>
+                        );
+                        const members = isInstalment ? instGroup : [s];
+                        const paid = Math.max(0, members.reduce((a, x) => a + (Number(x.amount) || 0) - (Number(x.otherCharges) || 0), 0));
+                        const pending = isInstalment && !isActuallyFullyPaid;
+                        let price, tax, disc = 0, total;
+                        if (rate > 0) {
+                          tax = _r2(paid * rate / (100 + rate)); price = _r2(paid - tax); total = _r2(paid);
+                        } else {
+                          const G = _r2(lt.net + lt.gst);
+                          const fieldDisc = members.reduce((a, x) => a + (Number(x.discount) || 0), 0);
+                          const noteDisc = members.reduce((a, x) => Math.max(a, remarkDiscount(x)), 0);
+                          const gap = (lt.hit === lt.count && !pending) ? _r2(G - paid) : 0;
+                          const d = fieldDisc > 0.5 ? fieldDisc : (noteDisc > 0.5 ? noteDisc : (gap > 0.5 ? gap : 0));
+                          ({ price, tax, disc, total } = taxSplit(lt, d));
+                        }
+                        const rows = [["Item price", price], ["Tax", tax], ...(disc > 0 ? [["Disc.", disc]] : []), ["Total", total]];
+                        return (
+                          <div title="Tax charged on this sale (admin only) — worked out from the price list. A discount comes off the tax first, then the item price."
+                            style={{ marginTop: 6, padding: "5px 8px", borderRadius: 8, background: "#f5f3ff", border: "1px solid #ddd6fe", minWidth: 118, textAlign: "left" }}>
+                            <div style={{ fontSize: 9, fontWeight: 800, color: "#6d28d9", textTransform: "uppercase", letterSpacing: "0.05em" }}>Tax charged{rate > 0 ? " (" + rate + "%)" : ""}</div>
+                            <div style={{ fontSize: 14, fontWeight: 900, color: "#4c1d95", fontFamily: "DM Mono,monospace", marginBottom: 2 }}>{fmtAmt(tax)}</div>
+                            {rows.map(([l, v]) => (
+                              <div key={l} style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: 10, whiteSpace: "nowrap",
+                                fontWeight: l === "Total" ? 800 : 500, color: l === "Total" ? "#0f172a" : "#64748b",
+                                ...(l === "Total" ? { borderTop: "1px solid #ddd6fe", marginTop: 2, paddingTop: 2 } : {}) }}>
+                                <span>{l}</span><span style={{ fontFamily: "DM Mono,monospace" }}>{fmtAmt(v)}</span>
+                              </div>
+                            ))}
+                            {lt && lt.hit < lt.count && <div style={{ fontSize: 9, color: "#94a3b8", marginTop: 2 }}>* some items are not on the price list</div>}
+                            {pending && <div style={{ fontSize: 9, color: "#b45309", marginTop: 2 }}>Balance still to come</div>}
+                          </div>
+                        );
+                      })()}
                     </td>
                     )}
 
