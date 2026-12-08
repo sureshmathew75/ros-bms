@@ -11945,6 +11945,12 @@ return(
                     <p style={{margin:"0 0 2px",fontSize:10,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",letterSpacing:"0.06em"}}>📍 Address</p>
                     <p style={{margin:0,fontSize:12,color:selRow.address?"#374151":"#cbd5e1",lineHeight:1.5}}>{selRow.address||"—"}</p>
                   </div>
+                  {selRow.destinationCountry&&(
+                    <div style={{marginTop:8,paddingTop:8,borderTop:"1px solid #f1f5f9"}}>
+                      <p style={{margin:"0 0 2px",fontSize:10,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",letterSpacing:"0.06em"}}>🌍 Destination</p>
+                      <p style={{margin:0,fontSize:12,fontWeight:700,color:"#374151"}}>{selRow.destinationCountry}</p>
+                    </div>
+                  )}
                 </div>
 
                 {/* PAYMENT */}
@@ -18308,14 +18314,75 @@ const TagPicker=({value,onChange,accent,accentBg,inp,fo,bl,lbl})=>{
   );
 };
 
+/* ── Destination country (all shops) ──────────────────────────────────────────────
+   A dropdown so spellings stay identical. "Most used" destinations come first; the rest are A–Z. "Other…" lets staff type a country that is
+   not on the list — once a sale is saved with it, it appears in the A–Z list for everyone (it is read back from the saved sales). */
+const DEST_COMMON=["USA","UK","Canada","Ireland","Northern Ireland","UAE","Australia"];
+const DEST_BASE=["USA","Canada","UK","Northern Ireland","Ireland","France","Italy","Switzerland","Austria","Germany","UAE","Saudi Arabia","Oman","Israel","Qatar","Bahrain","India","Singapore","Belgium","Malta","Africa","New Zealand","Australia"];
+const normDest=(t,known)=>{
+  const x=String(t==null?"":t).replace(/\s+/g," ").trim();
+  if(!x) return "";
+  const hit=[...DEST_BASE,...(known||[])].find(k=>k.toLowerCase()===x.toLowerCase());
+  if(hit) return hit;
+  return x.split(" ").map(w=>w?w[0].toUpperCase()+w.slice(1).toLowerCase():w).join(" ");
+};
+const DestinationCountryField=({value,onChange,sales,lbl,inp,fo,bl,accent,invalid=false})=>{
+  const [typing,setTyping]=useState(false);
+  const [draft,setDraft]=useState("");
+  const known=React.useMemo(()=>{
+    const seen=new Set(DEST_BASE.map(k=>k.toLowerCase())),extra=[];
+    (sales||[]).forEach(x=>{const c=normDest(x&&x.destinationCountry);if(c&&!seen.has(c.toLowerCase())){seen.add(c.toLowerCase());extra.push(c);}});
+    return extra;
+  },[sales]);
+  const cur=String(value||"").trim();
+  const extra=cur&&![...DEST_BASE,...known].some(k=>k.toLowerCase()===cur.toLowerCase())?[...known,cur]:known;
+  const common=DEST_COMMON;
+  const rest=[...DEST_BASE.filter(k=>!common.includes(k)),...extra].sort((a,b)=>a.localeCompare(b));
+  const sel=typing?"__other__":cur;
+  return(
+    <div>
+      <label style={lbl}>🌍 Destination country <span style={{color:"#dc2626"}}>*</span></label>
+      <select value={sel} onChange={e=>{
+          const v=e.target.value;
+          if(v==="__other__"){setTyping(true);setDraft("");onChange("");}
+          else{setTyping(false);onChange(v);}
+        }}
+        style={{...inp,cursor:"pointer",background:"white",border:"1px solid "+(invalid&&!cur?"#dc2626":"#e2e8f0")}} onFocus={fo} onBlur={bl}>
+        <option value="">Select country…</option>
+        <optgroup label="Most used">
+          {common.map(k=><option key={"c"+k} value={k}>{k}</option>)}
+        </optgroup>
+        <optgroup label="All countries (A–Z)">
+          {rest.map(k=><option key={"r"+k} value={k}>{k}</option>)}
+        </optgroup>
+        <option value="__other__">Other… (type a new country)</option>
+      </select>
+      {typing&&(
+        <input autoFocus value={draft} placeholder="Type the country name"
+          onChange={e=>{setDraft(e.target.value);onChange(normDest(e.target.value,known));}}
+          onBlur={e=>{bl(e);if(String(draft).trim()) setTyping(false);}}
+          style={{...inp,marginTop:6,border:"1px solid "+accent}} onFocus={fo}/>
+      )}
+    </div>
+  );
+};
+
 const EditSaleForm=({shopId,shop,sale,onSave,onClose,customers=[],allSales=[],isStaff=false,isSuperadmin=false,isSuresh=false})=>{
   const [showAddressModal,setShowAddressModal]=useState(false);
   const rosieFieldRefs=useRef({});
   const [statusOverride,setStatusOverride]=useState(false); // admin-only: bypass the status chain
   // ros-india: an id only counts as an assigned invoice number when it matches IND######
   const _hasRealInv = shopId!=="ros-india" || /^IND\d{6}$/.test(String(sale.id||""));
+  // A sale with no destination yet takes the destination of the order it is linked to (if that has one).
+  const _linkedDest=(()=>{
+    if(sale.destinationCountry) return "";
+    const ids=findInstalmentGroupIds(sale,allSales)||[];
+    const o=(allSales||[]).find(x=>x.id!==sale.id&&ids.includes(x.id)&&x.destinationCountry);
+    return o?o.destinationCountry:"";
+  })();
   const [form,setForm]=useState({
     id:          sale.id||"",
+    destinationCountry: sale.destinationCountry||_linkedDest,
     date:        sale.date||new Date().toISOString().slice(0,10),
     invoiceNo:   _hasRealInv ? (sale.id||"") : "",
     invAssigned: _hasRealInv,
@@ -18736,6 +18803,8 @@ const EditSaleForm=({shopId,shop,sale,onSave,onClose,customers=[],allSales=[],is
                 </div>))}
             </div>)}
         </div>
+        <DestinationCountryField value={form.destinationCountry} onChange={v=>set("destinationCountry",v)} sales={allSales}
+          lbl={lbl} inp={inp} fo={fo} bl={bl} accent={shop.accent} invalid={!isStaff}/>
       </div>
 
       <Divider title="Order Details"/>
@@ -19147,6 +19216,7 @@ const EditSaleForm=({shopId,shop,sale,onSave,onClose,customers=[],allSales=[],is
               return;
             }
             // Money check (notebook) — only when a money field was touched; an untouched sale is saved exactly as stored.
+            if(!isStaff&&!String(form.destinationCountry||"").trim()){showAlert("Please select the destination country.");return;}
             const _ro=hasLines&&moneyDirty;
             // Item changed to a cheaper one: the amount received is never reduced.
             const _keepPaid=_ro&&!_isInst&&_calc.balance<-0.5&&editLines.some(l=>l._swap&&l.name!==l.changedFrom);
@@ -20409,6 +20479,7 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
     invEditing:  false,
     customer:    "",
     contact:     "",
+    destinationCountry: _c?(_c.destinationCountry||""):"",
     taxInclusive: false,
     taxRate:     0,
     discount:    "",
@@ -20511,6 +20582,12 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
   const _openDeal=openDealInfo();
   // Adding details to a bank payment that belongs to an earlier order (same customer name + phone as an open Advance): no items are needed —
   // they are already on that order. The payment is saved as its Final payment (or a Part payment while a balance would remain).
+  // A payment for an earlier order takes that order's destination until staff pick one.
+  useEffect(()=>{
+    if(!_openDeal||form.destinationCountry) return;
+    const _a=(sales||[]).find(x=>x.id===_openDeal.advanceId);
+    if(_a&&_a.destinationCountry) setForm(f=>f.destinationCountry?f:{...f,destinationCountry:_a.destinationCountry});
+  },[_openDeal&&_openDeal.advanceId]); // eslint-disable-line react-hooks/exhaustive-deps
   const _linkBal=(_c&&_openDeal)?parseFloat((_openDeal.expected-_openDeal.prior-(Number(_c.amount)||0)).toFixed(2)):0;
   const _linkType=(_c&&_openDeal)?(_linkBal<=0.5?"FINAL":"PART"):null;
   const _deal=(_openDeal&&(form.paymentType==="PART"||form.paymentType==="FINAL"))?_openDeal:null;
@@ -20569,6 +20646,7 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
         tag:joinTags([...parseTags(form.tag).filter(t=>t!==AWAITING_TAG),AWAITING_TAG]),paidBy:form.paidBy.trim(),paymentMethod:(form.paymentMethod||"").trim(),remarks:form.remarks||""});
       return;
     }
+    if(!String(form.destinationCountry||"").trim()){showAlert("Please select the destination country.");return;}
     if(_c){
       if(!form.customer.trim()){showAlert("Please enter who this payment was for (the customer's name).");return;}
       if(!lines.some(l=>l.name.trim())){
@@ -20658,6 +20736,7 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
     if(!_c||!_openDeal||!_linkType) return;
     if(form.date && form.date>localTodayISO()){showAlert("Sale date can't be in the future. Please pick today's date or an earlier one.");return;}
     if(!form.customer.trim()){showAlert("Please enter who this payment was for (the customer's name).");return;}
+    if(!String(form.destinationCountry||"").trim()){showAlert("Please select the destination country.");return;}
     if(_linkBal<-0.5){showAlert("This payment is "+shop.symbol+Math.abs(_linkBal).toLocaleString()+" more than the balance still due on the earlier order ("+_openDeal.advanceId+"). Please check the amount.");return;}
     if(shopId==="ros-india"&&INDIA_ACCT_PAYS.includes(form.payBy)){
       if(!form.paymentMethod||!form.paymentMethod.trim()){showAlert("Please select how the payment was made — UPI, Bank Transfer, International, or Other.");return;}
@@ -20674,6 +20753,7 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
     { done: !!form.contact.trim(), label: "Don't forget the phone number 📱" },
     { done: rosieFilledLines.length>0, label: "What are they buying? Add an item below." },
     { done: rosieHasPrice, label: "This item needs a price 💰" },
+    { done: !!String(form.destinationCountry||"").trim(), label: "Where is it going? Choose the destination country 🌍" },
     { done: !!form.payBy, label: "Which account received the payment?" },
     { done: shopId!=="ros-india"||!INDIA_ACCT_PAYS.includes(form.payBy)||(!!form.paymentMethod&&form.paymentMethod.trim()!==""), label: "How was the payment made — UPI, Bank Transfer, International?" },
     { done: shopId!=="ros-india"||!INDIA_ACCT_PAYS.includes(form.payBy)||(!!form.paidBy&&form.paidBy.trim()!==""), label: "Who made the payment?" },
@@ -20880,6 +20960,10 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
                   </div>
                   <input value={form.address||""} onChange={e=>set("address",e.target.value)} placeholder="Address" style={inp} onFocus={fo} onBlur={bl}/>
                 </div>
+              </div>
+              <div style={{marginBottom:7}}>
+                <DestinationCountryField value={form.destinationCountry} onChange={v=>set("destinationCountry",v)} sales={sales}
+                  lbl={lbl} inp={inp} fo={fo} bl={bl} accent={shop.accent} invalid/>
               </div>
             </div>
 

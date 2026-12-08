@@ -138,6 +138,12 @@ export const dbSaveSale = async (shopId, sale, opts = {}) => {
     throw error;
   } else {
     console.log('✅ Sale saved:', sale.id);
+    // Destination country (column sales.destination_country - run the ALTER TABLE once in Supabase).
+    // Saved as its own small update so a missing column can never block or downgrade the main save.
+    if (sale.destinationCountry !== undefined && sale.destinationCountry !== null) {
+      const { error: dcErr } = await sb.from('sales').update({ destination_country: String(sale.destinationCountry || '').trim() }).eq('id', core.id).eq('shop_id', shopId);
+      if (dcErr) console.warn('Destination country not saved (run the destination_country SQL once in Supabase):', dcErr.message);
+    }
     return !usedFallback;
   }
 };
@@ -235,6 +241,7 @@ export const dbLoadSales = async (shopId) => {
     manualLinkGroup: r.manual_link_group || null,
     readyToShip: r.ready_to_ship || false,
     shopifyOrderId: r.shopify_order_id || null,
+    destinationCountry: r.destination_country || '',
   }));
   return mapped.sort((a, b) => parseDateMs(b.date) - parseDateMs(a.date));
 };

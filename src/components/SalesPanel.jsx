@@ -3209,6 +3209,11 @@ ${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
                       ) : (
                         <span style={{ color: "#cbd5e1", fontSize: 11 }}>—</span>
                       )}
+                    {s.destinationCountry && (
+                        <div title="Destination country" style={{ marginTop: 5, fontSize: 10.5, fontWeight: 700, color: "#475569", whiteSpace: "nowrap" }}>
+                          Destination: {s.destinationCountry}
+                        </div>
+                      )}
                     </td>
 
 
