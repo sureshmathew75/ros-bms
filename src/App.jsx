@@ -22235,6 +22235,15 @@ const LoginScreen=({onLogin,users})=>{
   const [shake,setShake]=useState(false);
   const [success,setSuccess]=useState(false);
   const [hovB,setHovB]=useState(null);
+  // cinematic backdrop helpers (decorative only)
+  const rootRef=useRef(null);
+  const onMove=(e)=>{const el=rootRef.current;if(!el)return;el.style.setProperty("--mx",e.clientX+"px");el.style.setProperty("--my",e.clientY+"px");};
+  const particles=React.useMemo(()=>{
+    const r=(n)=>{const x=Math.sin(n*127.1+311.7)*43758.5453;return x-Math.floor(x);};
+    const cols=["#818cf8","#a78bfa","#22d3ee","#60a5fa"];
+    return Array.from({length:34},(_,i)=>{const d=16+r(i+3)*20;return{x:r(i+1)*100,s:2+r(i+7)*3.2,d,dl:-r(i+11)*d,dx:(r(i+5)-0.5)*90,c:cols[i%4]};});
+  },[]);
+  const glowOf=(u)=>{const m=String(u&&u.avatar||"").match(/#[0-9a-fA-F]{6}/g);return m?m[m.length>1?1:0]:"#6366f1";};
 
   const handlePin=(d)=>{
     if(pin.length>=4||success)return;
@@ -22262,8 +22271,8 @@ const LoginScreen=({onLogin,users})=>{
   const ROLE_LABELS={"superadmin":"Super Admin","admin":"Administrator","staff":"Staff"};
 
   return(
-    <div style={{
-      minHeight:"100vh",width:"100vw",
+    <div ref={rootRef} onMouseMove={onMove} style={{
+      minHeight:"100vh",width:"100%",
       background:"#060b14",
       display:"flex",alignItems:"stretch",
       fontFamily:"'DM Sans',system-ui,sans-serif",
@@ -22277,8 +22286,24 @@ const LoginScreen=({onLogin,users})=>{
         @keyframes ros-shake{0%,100%{transform:translateX(0);}20%{transform:translateX(-9px);}40%{transform:translateX(9px);}60%{transform:translateX(-6px);}80%{transform:translateX(6px);}}
         @keyframes ros-pulse{0%,100%{box-shadow:0 0 0 0 rgba(16,185,129,0.5);}50%{box-shadow:0 0 0 8px rgba(16,185,129,0);}}
         @keyframes orbit-spin{from{transform:rotate(0deg);}to{transform:rotate(360deg);}}
+        @property --ros-ang{syntax:"<angle>";initial-value:0deg;inherits:false;}
+        @keyframes ros-angle{to{--ros-ang:360deg;}}
+        @keyframes ros-rise{0%{transform:translate3d(0,0,0);opacity:0;}8%{opacity:0.9;}90%{opacity:0.45;}100%{transform:translate3d(var(--dx,20px),-110vh,0);opacity:0;}}
+        @keyframes ros-streak{0%{transform:translateX(-30%) rotate(-24deg);opacity:0;}15%{opacity:1;}70%{opacity:0.9;}100%{transform:translateX(330%) rotate(-24deg);opacity:0;}}
+        @keyframes ros-slideIn{from{opacity:0;transform:translateX(28px) scale(0.97);}to{opacity:1;transform:none;}}
+        @keyframes ros-chipIn{from{opacity:0;transform:translateY(10px) scale(0.94);}to{opacity:1;transform:none;}}
+        @keyframes ros-dotPop{0%{transform:scale(0.6);}60%{transform:scale(1.55);}100%{transform:scale(1.18);}}
+        @keyframes ros-ring{0%{transform:scale(0.8);opacity:0.9;}100%{transform:scale(2.3);opacity:0;}}
+        .ros-glass-border{position:relative;padding:1.5px;border-radius:26px;background:conic-gradient(from var(--ros-ang),rgba(255,255,255,0.07) 0%,rgba(255,255,255,0.07) 52%,rgba(139,92,246,0.95) 74%,rgba(6,182,212,0.95) 88%,rgba(255,255,255,0.07) 100%);animation:ros-angle 7s linear infinite;box-shadow:0 30px 80px rgba(0,0,0,0.55),0 0 60px rgba(99,102,241,0.14);}
+        .ros-glass{border-radius:25px;background:linear-gradient(160deg,rgba(18,24,42,0.93),rgba(9,13,24,0.95));padding:30px 28px 26px;-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);}
+        .ros-chip{display:inline-block;padding:6px 14px;border-radius:999px;font-size:11.5px;font-weight:600;color:rgba(255,255,255,0.72);border:1px solid rgba(255,255,255,0.12);background:linear-gradient(135deg,rgba(255,255,255,0.05),rgba(99,102,241,0.14));transition:all 0.2s;}
+        .ros-chip:hover{border-color:rgba(139,92,246,0.6);box-shadow:0 0 18px rgba(139,92,246,0.35);color:white;transform:translateY(-2px);}
+        .ros-pin-btn{position:relative;overflow:hidden;}
+        .ros-pin-btn::after{content:"";position:absolute;inset:0;background:radial-gradient(circle,rgba(139,92,246,0.6),transparent 66%);opacity:0;transform:scale(0.4);transition:opacity 0.4s,transform 0.4s;pointer-events:none;}
+        .ros-pin-btn:active::after{opacity:1;transform:scale(1.7);transition:0s;}
+        @media (prefers-reduced-motion: reduce){*{animation-duration:0.01ms!important;animation-iteration-count:1!important;}}
         .ros-user-card{transition:all 0.22s cubic-bezier(0.34,1.56,0.64,1);cursor:pointer;}
-        .ros-user-card:hover{transform:translateY(-3px) scale(1.02)!important;background:rgba(255,255,255,0.08)!important;border-color:rgba(255,255,255,0.18)!important;box-shadow:0 16px 40px rgba(0,0,0,0.5)!important;}
+        .ros-user-card:hover{transform:translateY(-3px) scale(1.02)!important;background:rgba(255,255,255,0.08)!important;border-color:var(--glow,rgba(255,255,255,0.18))!important;box-shadow:0 16px 40px rgba(0,0,0,0.5),0 0 30px var(--glow-soft,transparent)!important;}
         .ros-pin-btn{transition:background 0.12s,border-color 0.12s,transform 0.1s;cursor:pointer;}
         .ros-pin-btn:hover:not([data-empty]){background:rgba(255,255,255,0.13)!important;border-color:rgba(255,255,255,0.22)!important;}
         .ros-pin-btn:active:not([data-empty]){transform:scale(0.90)!important;}
@@ -22303,15 +22328,26 @@ const LoginScreen=({onLogin,users})=>{
         </div>
         {/* three concentric orbit rings, each with one satellite, different speeds/directions */}
         {[
-          { d:"34vmin", dur:"16s", dir:"normal",  ring:"rgba(139,92,246,0.18)", dot:"#8b5cf6" },
-          { d:"56vmin", dur:"27s", dir:"reverse", ring:"rgba(59,130,246,0.14)", dot:"#3b82f6" },
-          { d:"80vmin", dur:"40s", dir:"normal",  ring:"rgba(6,182,212,0.11)",  dot:"#06b6d4" },
+          { d:"34vmin", dur:"16s", dir:"normal",  ring:"rgba(139,92,246,0.38)", dot:"#8b5cf6" },
+          { d:"56vmin", dur:"27s", dir:"reverse", ring:"rgba(59,130,246,0.32)", dot:"#3b82f6" },
+          { d:"80vmin", dur:"40s", dir:"normal",  ring:"rgba(6,182,212,0.26)",  dot:"#06b6d4" },
         ].map((r,i)=>(
           <div key={i} style={{position:"absolute",top:"50%",left:"50%",width:r.d,height:r.d,transform:"translate(-50%,-50%)",borderRadius:"50%",border:"1px solid "+r.ring}}>
             <div style={{position:"absolute",inset:0,animation:"orbit-spin "+r.dur+" linear infinite "+r.dir}}>
-              <div style={{position:"absolute",top:-4,left:"50%",marginLeft:-4,width:8,height:8,borderRadius:"50%",background:r.dot,boxShadow:"0 0 12px "+r.dot}}/>
+              <div style={{position:"absolute",inset:-1,borderRadius:"50%",background:"conic-gradient(from 0deg,transparent 0deg 292deg,"+r.dot+"aa 352deg,transparent 360deg)",WebkitMask:"radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 1px))",mask:"radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 1px))",transform:r.dir==="reverse"?"scaleX(-1)":"none"}}/>
+              <div style={{position:"absolute",top:-5,left:"50%",marginLeft:-5,width:10,height:10,borderRadius:"50%",background:r.dot,boxShadow:"0 0 18px 3px "+r.dot}}/>
             </div>
           </div>
+        ))}
+        {/* glow that follows the mouse */}
+        <div style={{position:"absolute",inset:0,background:"radial-gradient(560px circle at var(--mx,72%) var(--my,38%),rgba(99,102,241,0.17),transparent 62%)"}}/>
+        {/* slow light streaks */}
+        {[{t:"20%",d:"10s",dl:"0s"},{t:"55%",d:"14s",dl:"4s"},{t:"82%",d:"12s",dl:"8s"}].map((x,i)=>(
+          <div key={"st"+i} style={{position:"absolute",top:x.t,left:"-12%",width:"38%",height:1,background:"linear-gradient(90deg,transparent,rgba(139,92,246,0.75),rgba(6,182,212,0.75),transparent)",boxShadow:"0 0 12px rgba(99,102,241,0.6)",opacity:0,animation:"ros-streak "+x.d+" ease-in-out infinite "+x.dl}}/>
+        ))}
+        {/* floating particles */}
+        {particles.map((q,i)=>(
+          <span key={"pt"+i} style={{position:"absolute",left:q.x+"%",bottom:"-10px",width:q.s,height:q.s,borderRadius:"50%",background:q.c,boxShadow:"0 0 "+(q.s*3)+"px "+q.c,opacity:0,"--dx":q.dx+"px",animation:"ros-rise "+q.d+"s linear infinite "+q.dl+"s"}}/>
         ))}
       </div>
 
@@ -22338,6 +22374,18 @@ const LoginScreen=({onLogin,users})=>{
           <p style={{margin:0,fontSize:14,color:"rgba(255,255,255,0.38)",lineHeight:1.75,maxWidth:320,fontWeight:400}}>
             Manage sales, customers, inventory and finances across all your shops — in one unified dashboard.
           </p>
+          <div style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:26,maxWidth:380}}>
+            {["Sales","Dispatch","Inventory","Payroll","Returns","Reports"].map((t,i)=>(
+              <span key={t} className="ros-chip" style={{animation:"ros-chipIn 0.6s "+(0.5+i*0.09)+"s ease backwards"}}>{t}</span>
+            ))}
+          </div>
+          <div style={{display:"flex",alignItems:"center",gap:16,marginTop:22,flexWrap:"wrap"}}>
+            {[["ROS Selections","#3b82f6"],["ROS Hairlines","#ec4899"],["ROS India","#10b981"]].map(([n,c],i)=>(
+              <span key={n} style={{display:"inline-flex",alignItems:"center",gap:7,fontSize:11.5,fontWeight:600,color:"rgba(255,255,255,0.5)",animation:"ros-chipIn 0.6s "+(1.1+i*0.12)+"s ease backwards"}}>
+                <span style={{width:7,height:7,borderRadius:"50%",background:c,boxShadow:"0 0 10px "+c}}/>{n}
+              </span>
+            ))}
+          </div>
         </div>
 
         <div style={{position:"relative",zIndex:1,animation:"ros-fadeIn 1s 0.5s ease both",opacity:0,animationFillMode:"forwards"}}>
@@ -22355,12 +22403,14 @@ const LoginScreen=({onLogin,users})=>{
         <div style={{position:"absolute",inset:0,backgroundImage:"radial-gradient(rgba(255,255,255,0.018) 1px,transparent 1px)",backgroundSize:"24px 24px",pointerEvents:"none"}}/>
         <div style={{position:"absolute",top:0,left:0,width:1,height:"100%",background:"linear-gradient(180deg,transparent 0%,rgba(255,255,255,0.06) 30%,rgba(255,255,255,0.06) 70%,transparent 100%)"}}/>
 
-        <div style={{position:"relative",zIndex:1,width:"100%",maxWidth:360}}>
+        <div style={{position:"relative",zIndex:1,width:"100%",maxWidth:420}}>
           {/* compact ROS ORBIT mark — shown only on narrow screens, where the
              branding panel is hidden, so the software's name is always visible */}
           <div className="ros-mobile-brand" style={{display:"none",justifyContent:"center",marginBottom:28,animation:"ros-fadeUp 0.6s ease both"}}>
             <OrbitMark size={34} wordmarkSize={16} dark={true} />
           </div>
+          <div className="ros-glass-border" style={{transition:"box-shadow 0.4s",boxShadow:success?"0 0 90px rgba(16,185,129,0.38),0 30px 80px rgba(0,0,0,0.55)":(err?"0 0 70px rgba(248,113,113,0.30),0 30px 80px rgba(0,0,0,0.55)":undefined)}}>
+          <div className="ros-glass">
           {!selUser?(
             <div style={{animation:"ros-fadeUp 0.5s ease both"}}>
               <div style={{marginBottom:32}}>
@@ -22375,8 +22425,8 @@ const LoginScreen=({onLogin,users})=>{
                   return (a.name||"").localeCompare(b.name||"");
                 }).map((u,i)=>(
                   <div key={u.id} className="ros-user-card" onClick={()=>setSelUser(u)}
-                    style={{display:"flex",alignItems:"center",gap:14,background:"rgba(255,255,255,0.04)",border:"1px solid rgba(255,255,255,0.08)",borderRadius:16,padding:"14px 16px",boxShadow:"0 4px 20px rgba(0,0,0,0.28)"}}>
-                    <div style={{width:44,height:44,borderRadius:13,background:u.avatar,display:"flex",alignItems:"center",justifyContent:"center",color:"white",fontWeight:800,fontSize:15,flexShrink:0,boxShadow:"0 4px 14px rgba(0,0,0,0.35)"}}>
+                    style={{"--glow":glowOf(u)+"aa","--glow-soft":glowOf(u)+"55",animation:"ros-slideIn 0.55s "+(0.12+i*0.09)+"s cubic-bezier(0.2,0.8,0.2,1) backwards",display:"flex",alignItems:"center",gap:14,background:"rgba(255,255,255,0.04)",border:"1px solid rgba(255,255,255,0.08)",borderRadius:16,padding:"14px 16px",boxShadow:"0 4px 20px rgba(0,0,0,0.28)"}}>
+                    <div style={{width:44,height:44,borderRadius:13,background:u.avatar,display:"flex",alignItems:"center",justifyContent:"center",color:"white",fontWeight:800,fontSize:15,flexShrink:0,boxShadow:"0 4px 16px "+glowOf(u)+"66"}}>
                       {u.initials}
                     </div>
                     <div style={{flex:1}}>
@@ -22397,7 +22447,8 @@ const LoginScreen=({onLogin,users})=>{
                 onMouseLeave={e=>{e.currentTarget.style.background="rgba(255,255,255,0.05)";e.currentTarget.style.color="rgba(255,255,255,0.42)";}}>
                 ← All accounts
               </button>
-              <div style={{marginBottom:22}}>
+              <div style={{marginBottom:22,position:"relative"}}>
+                {success&&[0,0.25].map((dl,k)=>(<span key={"ur"+k} style={{position:"absolute",left:"50%",top:0,width:66,height:66,marginLeft:-33,borderRadius:20,border:"2px solid #10b981",pointerEvents:"none",animation:"ros-ring 0.95s ease-out "+dl+"s infinite"}}/>))}
                 <div style={{width:66,height:66,borderRadius:20,background:selUser.avatar,display:"flex",alignItems:"center",justifyContent:"center",color:"white",fontWeight:800,fontSize:24,margin:"0 auto 12px",boxShadow:"0 8px 32px rgba(0,0,0,0.50)",transition:"all 0.3s",animation:success?"ros-pulse 0.6s ease":"none"}}>
                   {success?"✓":selUser.initials}
                 </div>
@@ -22410,7 +22461,7 @@ const LoginScreen=({onLogin,users})=>{
                 <div style={{display:"flex",justifyContent:"center",gap:18,marginBottom:10}}>
                   {[0,1,2,3].map(i=>{
                     const filled=pin.length>i;
-                    return(<div key={i} style={{width:13,height:13,borderRadius:"50%",background:success?"#10b981":filled?"white":"transparent",border:"2px solid "+(success?"#10b981":filled?"white":"rgba(255,255,255,0.22)"),transition:"all 0.15s",transform:filled?"scale(1.18)":"scale(1)",boxShadow:success?"0 0 12px rgba(16,185,129,0.60)":filled?"0 0 10px rgba(255,255,255,0.45)":"none"}}/>);
+                    return(<div key={i+"-"+(filled?1:0)} style={{animation:filled&&!success?"ros-dotPop 0.3s ease":"none",width:13,height:13,borderRadius:"50%",background:success?"#10b981":filled?"white":"transparent",border:"2px solid "+(success?"#10b981":filled?"white":"rgba(255,255,255,0.22)"),transition:"all 0.15s",transform:filled?"scale(1.18)":"scale(1)",boxShadow:success?"0 0 12px rgba(16,185,129,0.60)":filled?"0 0 10px rgba(255,255,255,0.45)":"none"}}/>);
                   })}
                 </div>
                 <p style={{margin:0,minHeight:20,fontSize:12,fontWeight:600,color:err?"#f87171":success?"#34d399":"rgba(255,255,255,0.28)",transition:"color 0.2s"}}>
@@ -22432,6 +22483,8 @@ const LoginScreen=({onLogin,users})=>{
               </div>
             </div>
           )}
+          </div>
+          </div>
         </div>
       </div>
     </div>
