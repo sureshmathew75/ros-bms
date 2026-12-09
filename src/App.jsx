@@ -22243,7 +22243,7 @@ const LoginScreen=({onLogin,users})=>{
     const cols=["#818cf8","#a78bfa","#22d3ee","#60a5fa"];
     return Array.from({length:34},(_,i)=>{const d=16+r(i+3)*20;return{x:r(i+1)*100,s:2+r(i+7)*3.2,d,dl:-r(i+11)*d,dx:(r(i+5)-0.5)*90,c:cols[i%4]};});
   },[]);
-  const glowOf=(u)=>{const m=String(u&&u.avatar||"").match(/#[0-9a-fA-F]{6}/g);return m?m[m.length>1?1:0]:"#6366f1";};
+  const glowOf=(u)=>{const m=String((u&&u.avatar)||"").match(/#[0-9a-fA-F]{6}/g);return m?m[m.length>1?1:0]:"#6366f1";};
 
   const handlePin=(d)=>{
     if(pin.length>=4||success)return;
