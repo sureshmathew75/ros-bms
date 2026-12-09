@@ -22199,12 +22199,12 @@ const SettingsPanel=({users,setUsers,currentUser,onClose})=>{
 const INITIAL_USERS=[
   {id:"suresh", name:"Suresh", initials:"SU", role:"superadmin", pin:"1111",
    avatar:"linear-gradient(135deg,#1d4ed8,#7c3aed)", shops:["ros-selections","ros-hairlines","ros-india"]},
-  {id:"rani",   name:"Rani",   initials:"RA", role:"admin",      pin:"2222",
-   avatar:"linear-gradient(135deg,#059669,#0891b2)", shops:["ros-selections","ros-hairlines","ros-india"]},
   {id:"jiji",   name:"Jiji",   initials:"JI", role:"staff",      pin:"4444",
    avatar:"linear-gradient(135deg,#f59e0b,#ea580c)", shops:["ros-india"]},
   {id:"swapna", name:"Swapna", initials:"SW", role:"staff",      pin:"5555",
    avatar:"linear-gradient(135deg,#ec4899,#db2777)", shops:["ros-india"]},
+  {id:"saranya", name:"Saranya", fullName:"Saranya Chandran", initials:"SC", role:"staff", pin:"1515",
+   avatar:"linear-gradient(135deg,#0891b2,#6366f1)", shops:["ros-india"]},
 ];
 const ROLE_NAV={
   superadmin:["dashboard","sales","purchases","logistics","customers","suppliers","agents","products","expenses","documents","analytics","reports","returns","pricelist","attendance","payroll","pettycash","inventory","dispatch","daybook","memos","weeklyroutine","factoryqueue","settings"],
