@@ -310,7 +310,8 @@ const ShopLogo = ({ shopId, size = "card" }) => {
    the login screen, the shop picker header, and the sidebar without any
    shared setup. size = diameter of the icon in px; showWordmark can be
    turned off for very tight spots (e.g. the collapsed sidebar rail). ─── */
-const OrbitMark = ({ size = 36, animated = true, showWordmark = true, wordmarkSize = 16, taglineText, dark = true, gap = 10 }) => {
+const OrbitMark = ({ size = 36, animated = true, showWordmark = true, wordmarkSize = 16, taglineText, dark = true, gap = 10, rainbow = false }) => {
+  const rbStyle = rainbow ? { background: "linear-gradient(90deg,#ff7e9d,#ffc371,#fff08a,#7dffb3,#6fd8ff,#a78bfa,#ff7e9d)", backgroundSize: "200% 100%", animation: "ros-rainbow 9s linear infinite", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", backgroundClip: "text" } : null;
   const core = Math.round(size * 0.40);
   const dot = Math.max(4, Math.round(size * 0.16));
   return (
@@ -347,12 +348,14 @@ const OrbitMark = ({ size = 36, animated = true, showWordmark = true, wordmarkSi
               fontFamily: "'Syne',sans-serif", fontWeight: 700, fontSize: Math.max(8, Math.round(wordmarkSize * 0.44)),
               letterSpacing: "0.13em", textTransform: "uppercase", whiteSpace: "nowrap",
               color: dark ? "rgba(255,255,255,0.42)" : "#94a3b8",
+              ...(rbStyle || {}),
             }}>ROS</span>
             <span style={{
               fontFamily: "'Syne',sans-serif", fontWeight: 800, fontSize: wordmarkSize,
               letterSpacing: "0.01em", lineHeight: 1.15, whiteSpace: "nowrap",
               background: dark ? "linear-gradient(90deg,#60a5fa,#a78bfa 55%,#22d3ee)" : "linear-gradient(90deg,#2563eb,#7c3aed 55%,#0891b2)",
               WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", backgroundClip: "text",
+              ...(rbStyle || {}),
             }}>ORBIT</span>
           </div>
           {taglineText && (
@@ -22243,6 +22246,20 @@ const LoginScreen=({onLogin,users})=>{
     const cols=["#818cf8","#a78bfa","#22d3ee","#60a5fa"];
     return Array.from({length:34},(_,i)=>{const d=16+r(i+3)*20;return{x:r(i+1)*100,s:2+r(i+7)*3.2,d,dl:-r(i+11)*d,dx:(r(i+5)-0.5)*90,c:cols[i%4]};});
   },[]);
+  const logoSrc=(n)=>(process.env.PUBLIC_URL||"")+"/logos/"+n+".png";
+  // the four companies around the ROS core (x / y / w = % of the stage)
+  const brandCards=[
+    {k:"selections",name:"ROS Selections",x:19,y:14,w:34,c:"#22c55e",fx:"88%", fy:"110%", d:2.3,bob:6.4,sh:0.4},
+    {k:"hairlines", name:"ROS Hairlines", x:81,y:14,w:34,c:"#cbd5e1",fx:"-88%",fy:"110%", d:2.7,bob:7.2,sh:1.6},
+    {k:"india",     name:"ROS India",     x:19,y:86,w:34,c:"#ec4899",fx:"88%", fy:"-110%",d:3.1,bob:6.8,sh:2.8},
+    {k:"mortgages", name:"ROS Mortgages", x:81,y:86,w:34,c:"#3b82f6",fx:"-88%",fy:"-110%",d:3.5,bob:7.6,sh:4.0},
+  ];
+  const brandLines=[
+    {c:"#22c55e",out:"M50 50 C 42 38, 28 28, 19 14",back:"M19 14 C 28 28, 42 38, 50 50",d:1.8},
+    {c:"#e2e8f0",out:"M50 50 C 58 38, 72 28, 81 14",back:"M81 14 C 72 28, 58 38, 50 50",d:2.1},
+    {c:"#ec4899",out:"M50 50 C 42 62, 28 72, 19 86",back:"M19 86 C 28 72, 42 62, 50 50",d:2.4},
+    {c:"#3b82f6",out:"M50 50 C 58 62, 72 72, 81 86",back:"M81 86 C 72 72, 58 62, 50 50",d:2.7},
+  ];
   const glowOf=(u)=>{const m=String((u&&u.avatar)||"").match(/#[0-9a-fA-F]{6}/g);return m?m[m.length>1?1:0]:"#6366f1";};
 
   const handlePin=(d)=>{
@@ -22307,8 +22324,19 @@ const LoginScreen=({onLogin,users})=>{
         .ros-pin-btn{transition:background 0.12s,border-color 0.12s,transform 0.1s;cursor:pointer;}
         .ros-pin-btn:hover:not([data-empty]){background:rgba(255,255,255,0.13)!important;border-color:rgba(255,255,255,0.22)!important;}
         .ros-pin-btn:active:not([data-empty]){transform:scale(0.90)!important;}
+        @keyframes ros-fly{from{opacity:0;transform:translate(calc(-50% + var(--fx,0%)),calc(-50% + var(--fy,0%))) scale(0.35);}to{opacity:1;transform:translate(-50%,-50%) scale(1);}}
+        @keyframes ros-heroIn{from{opacity:0;transform:translate(-50%,-50%) scale(0.55);filter:blur(12px);}to{opacity:1;transform:translate(-50%,-50%) scale(1);filter:blur(0);}}
+        @keyframes ros-rainbow{from{background-position:0% 50%;}to{background-position:200% 50%;}}
+        @keyframes ros-bob{0%,100%{transform:translateY(0);}50%{transform:translateY(-5px);}}
+        @keyframes ros-draw{from{stroke-dashoffset:100;}to{stroke-dashoffset:0;}}
+        @keyframes ros-core{0%,100%{opacity:0.5;transform:translate(-50%,-50%) scale(1);}50%{opacity:0.95;transform:translate(-50%,-50%) scale(1.14);}}
+        @keyframes ros-shine{0%{transform:translateX(-140%) skewX(-18deg);}45%,100%{transform:translateX(420%) skewX(-18deg);}}
+        .ros-logo-card{position:relative;overflow:hidden;box-sizing:border-box;aspect-ratio:1.6 / 1;display:flex;align-items:center;justify-content:center;border-radius:18px;background:linear-gradient(180deg,#ffffff,#edf1f8);padding:5% 7%;box-shadow:0 16px 44px rgba(0,0,0,0.5),0 0 0 1px rgba(255,255,255,0.55) inset;transition:transform 0.3s cubic-bezier(0.34,1.56,0.64,1),box-shadow 0.3s;cursor:default;}
+        .ros-logo-card:hover{transform:scale(1.07);box-shadow:0 20px 56px rgba(0,0,0,0.55),0 0 46px var(--c,#818cf8),0 0 0 1px var(--c,#818cf8);}
+        .ros-logo-card img{display:block;width:100%;height:100%;object-fit:contain;user-select:none;-webkit-user-drag:none;}
+        .ros-mobile-logos{display:none;}
         .ros-mobile-brand{display:none;}
-        @media(max-width:700px){.ros-left-panel{display:none!important;}.ros-right-panel{padding:36px 20px!important;}.ros-mobile-brand{display:flex!important;}}
+        @media(max-width:700px){.ros-left-panel{display:none!important;}.ros-right-panel{padding:36px 20px!important;}.ros-mobile-brand{display:flex!important;}.ros-mobile-logos{display:flex!important;}}
       `}</style>
 
       {/* ══ FULL-SCREEN ORBIT BACKDROP ══ the "ROS ORBIT" motif fills the
@@ -22351,45 +22379,63 @@ const LoginScreen=({onLogin,users})=>{
         ))}
       </div>
 
-      {/* LEFT — branding */}
+      {/* LEFT — brand stage: ROS at the centre, the four companies around it, joined by glowing lines */}
       <div className="ros-left-panel" style={{
         flex:"0 0 44%",zIndex:1,
         background:"linear-gradient(155deg,rgba(13,31,60,0.58) 0%,rgba(9,21,38,0.50) 55%,rgba(6,11,20,0.42) 100%)",
         display:"flex",flexDirection:"column",justifyContent:"space-between",
-        padding:"52px 56px",position:"relative",overflow:"hidden",
+        padding:"40px 44px 34px",position:"relative",overflow:"hidden",
       }}>
-        <div style={{position:"relative",zIndex:1,animation:"ros-fadeUp 0.7s ease both"}}>
-          <OrbitMark size={58} wordmarkSize={25} taglineText="Business Suite" dark={true} gap={16} />
+        <div style={{position:"relative",zIndex:1,animation:"ros-fadeUp 1.2s ease both",filter:"drop-shadow(0 0 14px rgba(167,139,250,0.35))"}}>
+          <OrbitMark size={46} wordmarkSize={22} taglineText="Business Suite" dark={true} gap={14} rainbow={true} />
         </div>
 
-        <div style={{position:"relative",zIndex:1,animation:"ros-fadeUp 0.7s 0.15s ease both",opacity:0,animationFillMode:"forwards"}}>
-          <div style={{display:"inline-flex",alignItems:"center",gap:8,background:"rgba(37,99,235,0.14)",border:"1px solid rgba(37,99,235,0.28)",borderRadius:999,padding:"5px 14px",marginBottom:22}}>
-            <span style={{width:6,height:6,borderRadius:"50%",background:"#60a5fa",display:"inline-block"}}/>
-            <span style={{fontSize:11,fontWeight:700,letterSpacing:"0.08em",textTransform:"uppercase",color:"rgba(255,255,255,0.65)"}}>Secure Access Portal</span>
-          </div>
-          <h1 style={{margin:"0 0 18px",fontFamily:"'Syne',sans-serif",fontWeight:800,fontSize:"clamp(30px,3vw,44px)",color:"white",lineHeight:1.12,letterSpacing:"-1px"}}>
-            Run your business<br/>
-            <span style={{background:"linear-gradient(90deg,#3b82f6 0%,#8b5cf6 50%,#06b6d4 100%)",WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent",backgroundClip:"text"}}>with confidence.</span>
-          </h1>
-          <p style={{margin:0,fontSize:14,color:"rgba(255,255,255,0.38)",lineHeight:1.75,maxWidth:320,fontWeight:400}}>
-            Manage sales, customers, inventory and finances across all your shops — in one unified dashboard.
-          </p>
-          <div style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:26,maxWidth:380}}>
-            {["Sales","Dispatch","Inventory","Payroll","Returns","Reports"].map((t,i)=>(
-              <span key={t} className="ros-chip" style={{animation:"ros-chipIn 0.6s "+(0.5+i*0.09)+"s ease backwards"}}>{t}</span>
+        <div style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",position:"relative",zIndex:1,minHeight:0}}>
+          <div style={{position:"relative",width:"min(100%, calc(58vh / 0.85))",aspectRatio:"1 / 0.85"}}>
+            {/* soft light behind the ROS core */}
+            <div style={{position:"absolute",left:"50%",top:"50%",width:"62%",height:"62%",borderRadius:"50%",background:"radial-gradient(circle,rgba(99,102,241,0.38) 0%,rgba(59,130,246,0.14) 45%,transparent 70%)",animation:"ros-core 8s ease-in-out infinite",pointerEvents:"none"}}/>
+            {/* connecting lines + light pulses travelling between ROS and each company */}
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" style={{position:"absolute",inset:0,width:"100%",height:"100%",overflow:"visible",zIndex:1,pointerEvents:"none"}}>
+              {brandLines.map((l,i)=>(
+                <g key={"ln"+i}>
+                  <path d={l.out} pathLength="100" fill="none" stroke={l.c} strokeOpacity="0.55" strokeWidth="1.6" strokeLinecap="round" vectorEffect="non-scaling-stroke" strokeDasharray="100" style={{strokeDashoffset:100,animation:"ros-draw 2.2s "+l.d+"s cubic-bezier(0.4,0,0.2,1) forwards",filter:"drop-shadow(0 0 5px "+l.c+")"}}/>
+                  <circle r="1.05" fill={l.c} style={{filter:"drop-shadow(0 0 4px "+l.c+")"}}><animateMotion dur="6s" begin={(l.d+1.4)+"s"} repeatCount="indefinite" path={l.out}/></circle>
+                  <circle r="0.8" fill="#ffffff" fillOpacity="0.85"><animateMotion dur="7s" begin={(l.d+2.6)+"s"} repeatCount="indefinite" path={l.back}/></circle>
+                </g>
+              ))}
+            </svg>
+            {/* ripples leaving the ROS card */}
+            <div style={{position:"absolute",left:"50%",top:"50%",width:"34%",aspectRatio:"1.6 / 1",transform:"translate(-50%,-50%)",zIndex:1,pointerEvents:"none"}}>
+              {[0,3].map((dl,k)=>(<span key={"rp"+k} style={{position:"absolute",inset:0,borderRadius:22,border:"1px solid rgba(129,140,248,0.45)",animation:"ros-ring 6s ease-out "+(4.5+dl)+"s infinite",opacity:0}}/>))}
+            </div>
+            {/* the four companies */}
+            {brandCards.map(c=>(
+              <div key={c.k} style={{position:"absolute",left:c.x+"%",top:c.y+"%",width:c.w+"%",transform:"translate(-50%,-50%)",zIndex:2,"--fx":c.fx,"--fy":c.fy,animation:"ros-fly 2s "+c.d+"s cubic-bezier(0.22,0.7,0.2,1) backwards"}}>
+                <div style={{animation:"ros-bob "+(c.bob+4)+"s ease-in-out "+(c.sh)+"s infinite"}}>
+                  <div className="ros-logo-card" style={{"--c":c.c}}>
+                    <img src={logoSrc(c.k)} alt={c.name} draggable={false}/>
+                    <span style={{position:"absolute",top:0,bottom:0,left:0,width:"32%",background:"linear-gradient(90deg,transparent,rgba(99,102,241,0.12),transparent)",animation:"ros-shine 14s ease-in-out "+(5+c.sh)+"s infinite",pointerEvents:"none"}}/>
+                  </div>
+                </div>
+              </div>
             ))}
-          </div>
-          <div style={{display:"flex",alignItems:"center",gap:16,marginTop:22,flexWrap:"wrap"}}>
-            {[["ROS Selections","#3b82f6"],["ROS Hairlines","#ec4899"],["ROS India","#10b981"]].map(([n,c],i)=>(
-              <span key={n} style={{display:"inline-flex",alignItems:"center",gap:7,fontSize:11.5,fontWeight:600,color:"rgba(255,255,255,0.5)",animation:"ros-chipIn 0.6s "+(1.1+i*0.12)+"s ease backwards"}}>
-                <span style={{width:7,height:7,borderRadius:"50%",background:c,boxShadow:"0 0 10px "+c}}/>{n}
-              </span>
-            ))}
+            {/* the ROS brand itself, centre stage */}
+            <div style={{position:"absolute",left:"50%",top:"50%",width:"34%",zIndex:3,transform:"translate(-50%,-50%)",animation:"ros-heroIn 1.8s 0.3s cubic-bezier(0.22,0.7,0.2,1) backwards"}}>
+              <div style={{animation:"ros-bob 12s ease-in-out infinite"}}>
+                <div className="ros-logo-card" style={{"--c":"#818cf8",boxShadow:"0 22px 60px rgba(0,0,0,0.55),0 0 60px rgba(99,102,241,0.45),0 0 0 1px rgba(255,255,255,0.6) inset"}}>
+                  <img src={logoSrc("ros")} alt="ROS — Reliable, Outstanding Solutions" draggable={false}/>
+                  <span style={{position:"absolute",top:0,bottom:0,left:0,width:"30%",background:"linear-gradient(90deg,transparent,rgba(99,102,241,0.13),transparent)",animation:"ros-shine 12s ease-in-out 3s infinite",pointerEvents:"none"}}/>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
-        <div style={{position:"relative",zIndex:1,animation:"ros-fadeIn 1s 0.5s ease both",opacity:0,animationFillMode:"forwards"}}>
-          <p style={{margin:0,fontSize:11,color:"rgba(255,255,255,0.16)",fontWeight:500}}>© {new Date().getFullYear()} ROS Nexus · All rights reserved</p>
+        <div style={{position:"relative",zIndex:1,animation:"ros-fadeUp 1.4s 4.2s ease backwards"}}>
+          <div style={{height:1,background:"linear-gradient(90deg,rgba(139,92,246,0.7),rgba(6,182,212,0.5),transparent)",marginBottom:16}}/>
+          <p style={{margin:"0 0 5px",fontSize:14.5,fontWeight:600,color:"rgba(255,255,255,0.86)",lineHeight:1.5}}>Indian fashion and hair products, worldwide.</p>
+          <p style={{margin:"0 0 14px",fontSize:14.5,fontWeight:600,color:"#67e8f9",lineHeight:1.5}}>Mortgages and insurance, United Kingdom.</p>
+          <p style={{margin:0,fontSize:11,color:"rgba(255,255,255,0.28)",fontWeight:500}}>© {new Date().getFullYear()} ROS Nexus · All rights reserved</p>
         </div>
       </div>
 
@@ -22407,7 +22453,13 @@ const LoginScreen=({onLogin,users})=>{
           {/* compact ROS ORBIT mark — shown only on narrow screens, where the
              branding panel is hidden, so the software's name is always visible */}
           <div className="ros-mobile-brand" style={{display:"none",justifyContent:"center",marginBottom:28,animation:"ros-fadeUp 0.6s ease both"}}>
-            <OrbitMark size={34} wordmarkSize={16} dark={true} />
+            <OrbitMark size={34} wordmarkSize={16} dark={true} rainbow={true} />
+          </div>
+          <div className="ros-mobile-logos" style={{flexWrap:"wrap",justifyContent:"center",gap:8,marginBottom:16}}>
+            <div style={{width:"calc(50% - 4px)",aspectRatio:"1.6 / 1",boxSizing:"border-box",background:"#fff",borderRadius:12,padding:"5% 7%"}}><img src={logoSrc("ros")} alt="ROS" style={{display:"block",width:"100%",height:"100%",objectFit:"contain"}}/></div>
+            {["selections","hairlines","india","mortgages"].map(n=>(
+              <div key={n} style={{width:"calc(50% - 4px)",aspectRatio:"1.6 / 1",background:"#fff",borderRadius:12,padding:"5% 7%",boxSizing:"border-box"}}><img src={logoSrc(n)} alt={"ROS "+n} style={{display:"block",width:"100%",height:"100%",objectFit:"contain"}}/></div>
+            ))}
           </div>
           <div className="ros-glass-border" style={{transition:"box-shadow 0.4s",boxShadow:success?"0 0 90px rgba(16,185,129,0.38),0 30px 80px rgba(0,0,0,0.55)":(err?"0 0 70px rgba(248,113,113,0.30),0 30px 80px rgba(0,0,0,0.55)":undefined)}}>
           <div className="ros-glass">
@@ -22437,7 +22489,7 @@ const LoginScreen=({onLogin,users})=>{
                   </div>
                 ))}
               </div>
-              <p style={{textAlign:"center",marginTop:36,fontSize:11,color:"rgba(255,255,255,0.14)",fontWeight:500,letterSpacing:"0.06em"}}>DEVELOPED BY ROS NEXUS</p>
+              <p style={{textAlign:"center",marginTop:30,fontSize:12,color:"rgba(255,255,255,0.45)",fontWeight:500,letterSpacing:"0.12em"}}>DEVELOPED BY <strong style={{fontWeight:800,background:"linear-gradient(90deg,#ff7e9d,#ffc371,#fff08a,#7dffb3,#6fd8ff,#a78bfa,#ff7e9d)",backgroundSize:"200% 100%",animation:"ros-rainbow 9s linear infinite",WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent",backgroundClip:"text"}}>ROS NEXUS</strong></p>
             </div>
           ):(
             <div style={{animation:"ros-fadeUp 0.4s ease both",textAlign:"center"}}>
