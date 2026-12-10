@@ -22232,7 +22232,24 @@ const SHOP_IDS=["ros-selections","ros-hairlines","ros-india"];
 
 /* ── Login Screen ── */
 const LoginScreen=({onLogin,users})=>{
-  const [selUser,setSelUser]=useState(null);
+  // name + PIN login: the person types their own name, then the PIN. The page never lists accounts.
+  const [nameInput,setNameInput]=useState("");
+  const [typed,setTyped]=useState(null);   // the name as entered, once submitted (null = name step)
+  const [attempts,setAttempts]=useState(0);
+  const [lockUntil,setLockUntil]=useState(()=>{try{return Number(localStorage.getItem("ros_login_lock"))||0;}catch(e){return 0;}});
+  const [now,setNow]=useState(Date.now());
+  const locked=lockUntil>now;
+  useEffect(()=>{
+    if(!lockUntil)return;
+    const t=setInterval(()=>{
+      const n=Date.now();setNow(n);
+      if(n>=lockUntil){setLockUntil(0);setAttempts(0);setErr("");try{localStorage.removeItem("ros_login_lock");}catch(e){}}
+    },500);
+    return()=>clearInterval(t);
+  },[lockUntil]);
+  const normName=(t)=>String(t||"").toLowerCase().replace(/[^a-z0-9 ]/g," ").replace(/\s+/g," ").trim();
+  const matchUser=(t)=>{const n=normName(t);if(!n)return null;return (users||[]).find(u=>[u.name,u.fullName,u.id].some(x=>normName(x)===n))||null;};
+  const selUser=typed!==null?matchUser(typed):null;
   const [pin,setPin]=useState("");
   const [err,setErr]=useState("");
   const [shake,setShake]=useState(false);
@@ -22263,27 +22280,48 @@ const LoginScreen=({onLogin,users})=>{
   const glowOf=(u)=>{const m=String((u&&u.avatar)||"").match(/#[0-9a-fA-F]{6}/g);return m?m[m.length>1?1:0]:"#6366f1";};
 
   const handlePin=(d)=>{
-    if(pin.length>=4||success)return;
+    if(pin.length>=4||success||locked||typed===null)return;
     const np=pin+d;
     setPin(np);
     setErr("");
     if(np.length===4){
       setTimeout(()=>{
-        const liveUser=users.find(x=>x.id===selUser.id)||selUser;
-        if(np===liveUser.pin){
+        const liveUser=selUser?((users||[]).find(x=>x.id===selUser.id)||selUser):null;
+        if(liveUser&&np===liveUser.pin){
           setSuccess(true);
-          setTimeout(()=>onLogin(liveUser),420);
+          setAttempts(0);
+          setTimeout(()=>onLogin(liveUser),1100);
         } else {
+          const f=attempts+1;
+          setAttempts(f);
           setShake(true);
-          setErr("Incorrect PIN — try again");
           setPin("");
+          if(f>=5){
+            const until=Date.now()+60000;
+            setLockUntil(until);setNow(Date.now());
+            try{localStorage.setItem("ros_login_lock",String(until));}catch(e){}
+            setErr("Too many attempts. Please wait a minute.");
+          } else {
+            setErr("Incorrect name or PIN");
+          }
           setTimeout(()=>setShake(false),500);
         }
       },180);
     }
   };
   const handleDel=()=>{setPin(p=>p.slice(0,-1));setErr("");};
-  const handleBack=()=>{setSelUser(null);setPin("");setErr("");setSuccess(false);setShake(false);};
+  const handleBack=()=>{setTyped(null);setNameInput("");setPin("");setErr("");setSuccess(false);setShake(false);};
+  const submitName=(e)=>{if(e&&e.preventDefault)e.preventDefault();if(!nameInput.trim())return;setTyped(nameInput.trim());setPin("");setErr("");};
+  // PIN can also be typed on a keyboard
+  useEffect(()=>{
+    if(typed===null)return;
+    const h=(e)=>{
+      if(e.key&&e.key.length===1&&e.key>="0"&&e.key<="9")handlePin(e.key);
+      else if(e.key==="Backspace")handleDel();
+    };
+    window.addEventListener("keydown",h);
+    return()=>window.removeEventListener("keydown",h);
+  });
 
   const ROLE_LABELS={"superadmin":"Super Admin","admin":"Administrator","staff":"Staff"};
 
@@ -22324,6 +22362,12 @@ const LoginScreen=({onLogin,users})=>{
         .ros-pin-btn{transition:background 0.12s,border-color 0.12s,transform 0.1s;cursor:pointer;}
         .ros-pin-btn:hover:not([data-empty]){background:rgba(255,255,255,0.13)!important;border-color:rgba(255,255,255,0.22)!important;}
         .ros-pin-btn:active:not([data-empty]){transform:scale(0.90)!important;}
+        .ros-name-input{width:100%;box-sizing:border-box;height:54px;border-radius:14px;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.05);color:#fff;font-size:16px;font-weight:500;padding:0 18px;outline:none;font-family:inherit;transition:border-color 0.2s,box-shadow 0.2s,background 0.2s;}
+        .ros-name-input::placeholder{color:rgba(255,255,255,0.28);font-weight:400;}
+        .ros-name-input:focus{border-color:#818cf8;background:rgba(255,255,255,0.07);box-shadow:0 0 0 3px rgba(129,140,248,0.20),0 0 34px rgba(99,102,241,0.28);}
+        .ros-continue{width:100%;height:50px;margin-top:14px;border-radius:14px;border:none;background:linear-gradient(90deg,#4f46e5,#7c3aed 55%,#0891b2);color:#fff;font-size:14px;font-weight:700;letter-spacing:0.03em;font-family:inherit;cursor:pointer;transition:transform 0.15s,box-shadow 0.2s,opacity 0.2s;box-shadow:0 8px 26px rgba(99,102,241,0.35);}
+        .ros-continue:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 12px 34px rgba(99,102,241,0.5);}
+        .ros-continue:disabled{opacity:0.4;cursor:default;box-shadow:none;}
         @keyframes ros-fly{from{opacity:0;transform:translate(calc(-50% + var(--fx,0%)),calc(-50% + var(--fy,0%))) scale(0.35);}to{opacity:1;transform:translate(-50%,-50%) scale(1);}}
         @keyframes ros-heroIn{from{opacity:0;transform:translate(-50%,-50%) scale(0.55);filter:blur(12px);}to{opacity:1;transform:translate(-50%,-50%) scale(1);filter:blur(0);}}
         @keyframes ros-rainbow{from{background-position:0% 50%;}to{background-position:200% 50%;}}
@@ -22463,51 +22507,35 @@ const LoginScreen=({onLogin,users})=>{
           </div>
           <div className="ros-glass-border" style={{transition:"box-shadow 0.4s",boxShadow:success?"0 0 90px rgba(16,185,129,0.38),0 30px 80px rgba(0,0,0,0.55)":(err?"0 0 70px rgba(248,113,113,0.30),0 30px 80px rgba(0,0,0,0.55)":undefined)}}>
           <div className="ros-glass">
-          {!selUser?(
-            <div style={{animation:"ros-fadeUp 0.5s ease both"}}>
-              <div style={{marginBottom:32}}>
+          {typed===null?(
+            <form onSubmit={submitName} autoComplete="off" style={{animation:"ros-fadeUp 0.5s ease both"}}>
+              <div style={{marginBottom:30}}>
                 <h2 style={{margin:"0 0 6px",fontSize:26,fontWeight:800,color:"white",letterSpacing:"-0.5px",fontFamily:"'Syne',sans-serif"}}>Welcome back</h2>
-                <p style={{margin:0,fontSize:13,color:"rgba(255,255,255,0.36)",fontWeight:400}}>Choose your account to continue</p>
+                <p style={{margin:0,fontSize:13,color:"rgba(255,255,255,0.36)",fontWeight:400}}>Enter your name to continue</p>
               </div>
-              <div style={{display:"flex",flexDirection:"column",gap:10}}>
-                {(users||[]).slice().sort((a,b)=>{
-                  const rolePriority={superadmin:0,admin:1,staff:2};
-                  const pa=rolePriority[a.role]??3, pb=rolePriority[b.role]??3;
-                  if(pa!==pb) return pa-pb;
-                  return (a.name||"").localeCompare(b.name||"");
-                }).map((u,i)=>(
-                  <div key={u.id} className="ros-user-card" onClick={()=>setSelUser(u)}
-                    style={{"--glow":glowOf(u)+"aa","--glow-soft":glowOf(u)+"55",animation:"ros-slideIn 0.55s "+(0.12+i*0.09)+"s cubic-bezier(0.2,0.8,0.2,1) backwards",display:"flex",alignItems:"center",gap:14,background:"rgba(255,255,255,0.04)",border:"1px solid rgba(255,255,255,0.08)",borderRadius:16,padding:"14px 16px",boxShadow:"0 4px 20px rgba(0,0,0,0.28)"}}>
-                    <div style={{width:44,height:44,borderRadius:13,background:u.avatar,display:"flex",alignItems:"center",justifyContent:"center",color:"white",fontWeight:800,fontSize:15,flexShrink:0,boxShadow:"0 4px 16px "+glowOf(u)+"66"}}>
-                      {u.initials}
-                    </div>
-                    <div style={{flex:1}}>
-                      <p style={{margin:"0 0 2px",fontWeight:700,fontSize:14,color:"white"}}>{u.fullName||u.name}</p>
-                      <p style={{margin:0,fontSize:11,fontWeight:500,color:"rgba(255,255,255,0.30)",textTransform:"capitalize"}}>{ROLE_LABELS[u.role]||u.role}</p>
-                    </div>
-                    <div style={{width:28,height:28,borderRadius:9,background:"rgba(255,255,255,0.05)",display:"flex",alignItems:"center",justifyContent:"center",color:"rgba(255,255,255,0.30)",fontSize:14}}>›</div>
-                  </div>
-                ))}
-              </div>
+              <label htmlFor="ros-login-name" style={{display:"block",fontSize:11,fontWeight:700,letterSpacing:"0.1em",color:"rgba(255,255,255,0.40)",marginBottom:8}}>NAME</label>
+              <input id="ros-login-name" className="ros-name-input" type="text" autoFocus autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                placeholder="Your name" value={nameInput} onChange={e=>setNameInput(e.target.value)}/>
+              <button type="submit" className="ros-continue" disabled={!nameInput.trim()}>Continue</button>
               <p style={{textAlign:"center",marginTop:30,fontSize:12,color:"rgba(255,255,255,0.45)",fontWeight:500,letterSpacing:"0.12em"}}>DEVELOPED BY <strong style={{fontWeight:800,background:"linear-gradient(90deg,#ff7e9d,#ffc371,#fff08a,#7dffb3,#6fd8ff,#a78bfa,#ff7e9d)",backgroundSize:"200% 100%",animation:"ros-rainbow 9s linear infinite",WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent",backgroundClip:"text"}}>ROS NEXUS</strong></p>
-            </div>
+            </form>
           ):(
             <div style={{animation:"ros-fadeUp 0.4s ease both",textAlign:"center"}}>
               <button onClick={handleBack}
                 style={{display:"inline-flex",alignItems:"center",gap:6,background:"rgba(255,255,255,0.05)",border:"1px solid rgba(255,255,255,0.08)",borderRadius:10,padding:"7px 14px",cursor:"pointer",color:"rgba(255,255,255,0.42)",fontSize:12,fontWeight:600,fontFamily:"inherit",marginBottom:28,transition:"all 0.15s",outline:"none"}}
                 onMouseEnter={e=>{e.currentTarget.style.background="rgba(255,255,255,0.10)";e.currentTarget.style.color="white";}}
                 onMouseLeave={e=>{e.currentTarget.style.background="rgba(255,255,255,0.05)";e.currentTarget.style.color="rgba(255,255,255,0.42)";}}>
-                ← All accounts
+                ← Change name
               </button>
               <div style={{marginBottom:22,position:"relative"}}>
                 {success&&[0,0.25].map((dl,k)=>(<span key={"ur"+k} style={{position:"absolute",left:"50%",top:0,width:66,height:66,marginLeft:-33,borderRadius:20,border:"2px solid #10b981",pointerEvents:"none",animation:"ros-ring 0.95s ease-out "+dl+"s infinite"}}/>))}
-                <div style={{width:66,height:66,borderRadius:20,background:selUser.avatar,display:"flex",alignItems:"center",justifyContent:"center",color:"white",fontWeight:800,fontSize:24,margin:"0 auto 12px",boxShadow:"0 8px 32px rgba(0,0,0,0.50)",transition:"all 0.3s",animation:success?"ros-pulse 0.6s ease":"none"}}>
-                  {success?"✓":selUser.initials}
+                <div style={{width:66,height:66,borderRadius:20,background:(success&&selUser)?selUser.avatar:"linear-gradient(135deg,#334155,#1e293b)",display:"flex",alignItems:"center",justifyContent:"center",color:"white",fontWeight:800,fontSize:24,margin:"0 auto 12px",boxShadow:(success&&selUser)?"0 8px 36px "+glowOf(selUser)+"99":"0 8px 32px rgba(0,0,0,0.50)",transition:"all 0.3s",animation:success?"ros-pulse 0.6s ease":"none"}}>
+                  {success?"✓":(typed||"?").charAt(0).toUpperCase()}
                 </div>
-                <p style={{margin:"0 0 6px",fontWeight:700,fontSize:18,color:"white",fontFamily:"'Syne',sans-serif"}}>{selUser.fullName||selUser.name}</p>
-                <span style={{display:"inline-block",fontSize:10,fontWeight:700,letterSpacing:"0.08em",textTransform:"uppercase",color:"rgba(255,255,255,0.40)",background:"rgba(255,255,255,0.07)",border:"1px solid rgba(255,255,255,0.10)",borderRadius:999,padding:"3px 12px"}}>
+                <p style={{margin:"0 0 6px",fontWeight:700,fontSize:18,color:"white",fontFamily:"'Syne',sans-serif"}}>{(success&&selUser)?("Welcome, "+selUser.name):typed}</p>
+                {success&&selUser&&<span style={{display:"inline-block",fontSize:10,fontWeight:700,letterSpacing:"0.08em",textTransform:"uppercase",color:"rgba(255,255,255,0.40)",background:"rgba(255,255,255,0.07)",border:"1px solid rgba(255,255,255,0.10)",borderRadius:999,padding:"3px 12px"}}>
                   {ROLE_LABELS[selUser.role]||selUser.role}
-                </span>
+                </span>}
               </div>
               <div style={{animation:shake?"ros-shake 0.45s ease":"none",marginBottom:8}}>
                 <div style={{display:"flex",justifyContent:"center",gap:18,marginBottom:10}}>
@@ -22517,10 +22545,10 @@ const LoginScreen=({onLogin,users})=>{
                   })}
                 </div>
                 <p style={{margin:0,minHeight:20,fontSize:12,fontWeight:600,color:err?"#f87171":success?"#34d399":"rgba(255,255,255,0.28)",transition:"color 0.2s"}}>
-                  {err||(success?"Signing in…":"Enter your 4-digit PIN")}
+                  {locked?("Too many attempts. Try again in "+Math.max(1,Math.ceil((lockUntil-now)/1000))+"s"):(err||(success?"Signing in…":"Enter your 4-digit PIN"))}
                 </p>
               </div>
-              <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginTop:20,opacity:success?0.35:1,transition:"opacity 0.3s"}}>
+              <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginTop:20,opacity:(success||locked)?0.35:1,transition:"opacity 0.3s"}}>
                 {[1,2,3,4,5,6,7,8,9,"",0,"⌫"].map((d,i)=>{
                   const isEmpty=d==="";const isDel=d==="⌫";
                   return(
