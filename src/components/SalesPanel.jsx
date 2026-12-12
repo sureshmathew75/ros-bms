@@ -2870,23 +2870,34 @@ ${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
                         const members = isInstalment ? instGroup : [s];
                         const paid = Math.max(0, members.reduce((a, x) => a + (Number(x.amount) || 0) - (Number(x.otherCharges) || 0), 0));
                         const pending = isInstalment && !isActuallyFullyPaid;
-                        let price, tax, disc = 0, total;
+                        let price, tax, disc = 0, total, taxNow = null, recvSoFar = 0, balDue = 0;
                         if (rate > 0) {
                           tax = _r2(paid * rate / (100 + rate)); price = _r2(paid - tax); total = _r2(paid);
+                          taxNow = tax;
                         } else {
                           const G = _r2(lt.net + lt.gst);
                           const fieldDisc = members.reduce((a, x) => a + (Number(x.discount) || 0), 0);
                           const noteDisc = members.reduce((a, x) => Math.max(a, remarkDiscount(x)), 0);
+                          /* the agreed price (Expected Total on the Advance) below the price-list total = the discount given */
+                          const expRaw = Number(first.expectedTotal) || 0;
+                          const othSum = members.reduce((a, x) => a + (Number(x.otherCharges) || 0), 0);
+                          const expItems = expRaw > 0 ? _r2(expRaw - othSum) : 0;
+                          const gapExp = (isInstalment && expItems > 0 && expItems < G - 0.5) ? _r2(G - expItems) : 0;
                           const gap = (lt.hit === lt.count && !pending) ? _r2(G - paid) : 0;
-                          const d = fieldDisc > 0.5 ? fieldDisc : (noteDisc > 0.5 ? noteDisc : (gap > 0.5 ? gap : 0));
+                          const d = fieldDisc > 0.5 ? fieldDisc : (noteDisc > 0.5 ? noteDisc : (gapExp > 0.5 ? gapExp : (gap > 0.5 ? gap : 0)));
                           ({ price, tax, disc, total } = taxSplit(lt, d));
+                          /* money received goes to the item price first, then to the tax */
+                          taxNow = _r2(Math.min(Math.max(paid - price, 0), tax));
+                          recvSoFar = _r2(members.reduce((a, x) => a + (Number(x.amount) || 0), 0));
+                          balDue = (pending && expRaw > 0) ? _r2(Math.max(expRaw - recvSoFar, 0)) : 0;
                         }
                         const rows = [["Item price", price], ["Tax", tax], ...(disc > 0 ? [["Disc.", disc]] : []), ["Total", total]];
+                        if (pending && balDue > 0) { rows.push(["Received", recvSoFar]); rows.push(["Balance", balDue]); }
                         return (
                           <div title="Tax charged on this sale (admin only) — worked out from the price list. A discount comes off the tax first, then the item price."
                             style={{ marginTop: 6, padding: "5px 8px", borderRadius: 8, background: "#f5f3ff", border: "1px solid #ddd6fe", minWidth: 118, textAlign: "left" }}>
                             <div style={{ fontSize: 9, fontWeight: 800, color: "#6d28d9", textTransform: "uppercase", letterSpacing: "0.05em" }}>Tax charged{rate > 0 ? " (" + rate + "%)" : ""}</div>
-                            <div style={{ fontSize: 14, fontWeight: 900, color: "#4c1d95", fontFamily: "DM Mono,monospace", marginBottom: 2 }}>{fmtAmt(tax)}</div>
+                            <div style={{ fontSize: 14, fontWeight: 900, color: "#4c1d95", fontFamily: "DM Mono,monospace", marginBottom: 2 }}>{fmtAmt(pending && taxNow !== null ? taxNow : tax)}</div>
                             {rows.map(([l, v]) => (
                               <div key={l} style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: 10, whiteSpace: "nowrap",
                                 fontWeight: l === "Total" ? 800 : 500, color: l === "Total" ? "#0f172a" : "#64748b",
@@ -2895,7 +2906,8 @@ ${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
                               </div>
                             ))}
                             {lt && lt.hit < lt.count && <div style={{ fontSize: 9, color: "#94a3b8", marginTop: 2 }}>* some items are not on the price list</div>}
-                            {pending && <div style={{ fontSize: 9, color: "#b45309", marginTop: 2 }}>Balance still to come</div>}
+                            {pending && taxNow !== null && taxNow < tax - 0.5 && <div style={{ fontSize: 9, color: "#b45309", marginTop: 2 }}>Tax {fmtAmt(_r2(tax - taxNow))} comes after the item price is paid</div>}
+                            {pending && balDue <= 0 && <div style={{ fontSize: 9, color: "#b45309", marginTop: 2 }}>Balance still to come</div>}
                           </div>
                         );
                       })()}
