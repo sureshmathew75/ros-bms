@@ -6054,11 +6054,18 @@ const LogisticsTabPanel=({logs=[],shopId,shop,pays=[],onNewShipment,onView,onEdi
   const [search,setSearch]=React.useState("");
   const [statusFilter,setStatusFilter]=React.useState("ALL");
   const [payFilter,setPayFilter]=React.useState("ALL");
+  const [sortMode,setSortMode]=React.useState("UNPAID_FIRST");   // unpaid invoices stay on top, oldest first, so old credit bills are easy to find
+  const [agentFilter,setAgentFilter]=React.useState("ALL");
+  const [monthFilter,setMonthFilter]=React.useState("ALL");
   const [sel,setSel]=React.useState({});
   const [payOpen,setPayOpen]=React.useState(false);
   const [viewPay,setViewPay]=React.useState(null);
 
   const keyOf=(l)=>l.uuid||l.id;
+  const dateOf=(l)=>String(l.date||l.dispatchDate||l.disp||"").slice(0,10);
+  const monthOf=(l)=>dateOf(l).slice(0,7)||"none";
+  const agentOf=(l)=>String(l.agent||l.agentCustom||"").trim();
+  const monthLabel=(k)=>{if(k==="none")return "NO DATE";const [y,m]=k.split("-");return new Date(Number(y),Number(m)-1,1).toLocaleString("en-GB",{month:"long",year:"numeric"}).toUpperCase();};
   const payOf=React.useMemo(()=>{const m={};(pays||[]).forEach(p=>(p.shipmentIds||[]).forEach(k=>{m[k]=p;}));return m;},[pays]);
 
   const filtered=logs.filter(l=>{
@@ -6071,8 +6078,22 @@ const LogisticsTabPanel=({logs=[],shopId,shop,pays=[],onNewShipment,onView,onEdi
     const matchS=statusFilter==="ALL"||(l.status||"")=== statusFilter;
     const isPaid=!!payOf[keyOf(l)];
     const matchP=payFilter==="ALL"||(payFilter==="PAID"?isPaid:!isPaid);
-    return matchQ&&matchS&&matchP;
+    const matchA=agentFilter==="ALL"||agentOf(l)===agentFilter;
+    const matchM=monthFilter==="ALL"||monthOf(l)===monthFilter;
+    return matchQ&&matchS&&matchP&&matchA&&matchM;
   });
+  const sorted=filtered.slice().sort((a,b)=>{
+    const da=dateOf(a),db=dateOf(b);
+    const cmpAsc=da<db?-1:(da>db?1:0);
+    if(sortMode==="NEW")return -cmpAsc;
+    if(sortMode==="OLD")return cmpAsc;
+    const pa=payOf[keyOf(a)]?1:0,pb=payOf[keyOf(b)]?1:0;
+    if(pa!==pb)return pa-pb;                 // unpaid first
+    return pa===0?cmpAsc:-cmpAsc;            // unpaid: oldest first · paid: newest first
+  });
+  const groupKeyOf=(l)=>(sortMode==="UNPAID_FIRST"?(payOf[keyOf(l)]?"P":"U"):"A")+monthOf(l);
+  const agents=[...new Set(logs.map(agentOf).filter(Boolean))].sort((x,y)=>x.localeCompare(y));
+  const months=[...new Set(logs.map(monthOf))].sort().reverse();
 
   const statuses=["ALL",...new Set(logs.map(l=>l.status||"PENDING").filter(Boolean))];
   const paidCount=logs.filter(l=>payOf[keyOf(l)]).length;
@@ -6178,6 +6199,23 @@ const LogisticsTabPanel=({logs=[],shopId,shop,pays=[],onNewShipment,onView,onEdi
               {lab}
             </button>
           ))}
+          <span style={{width:1,background:"#e2e8f0",margin:"0 4px"}}/>
+          <select value={sortMode} onChange={e=>setSortMode(e.target.value)} title="Order of the list"
+            style={{padding:"4px 10px",borderRadius:999,border:"1px solid #e2e8f0",fontSize:11,fontWeight:700,color:"#475569",fontFamily:"inherit",background:"white",cursor:"pointer"}}>
+            <option value="UNPAID_FIRST">Unpaid first (oldest on top)</option>
+            <option value="NEW">Newest first</option>
+            <option value="OLD">Oldest first</option>
+          </select>
+          <select value={agentFilter} onChange={e=>setAgentFilter(e.target.value)} title="Show one agent / courier only"
+            style={{padding:"4px 10px",borderRadius:999,border:"1px solid "+(agentFilter==="ALL"?"#e2e8f0":shop.accent),fontSize:11,fontWeight:700,color:"#475569",fontFamily:"inherit",background:"white",cursor:"pointer"}}>
+            <option value="ALL">All agents</option>
+            {agents.map(a=><option key={a} value={a}>{a}</option>)}
+          </select>
+          <select value={monthFilter} onChange={e=>setMonthFilter(e.target.value)} title="Show one month only"
+            style={{padding:"4px 10px",borderRadius:999,border:"1px solid "+(monthFilter==="ALL"?"#e2e8f0":shop.accent),fontSize:11,fontWeight:700,color:"#475569",fontFamily:"inherit",background:"white",cursor:"pointer"}}>
+            <option value="ALL">All months</option>
+            {months.map(m=><option key={m} value={m}>{monthLabel(m)}</option>)}
+          </select>
         </div>
       </div>
 
@@ -6189,7 +6227,7 @@ const LogisticsTabPanel=({logs=[],shopId,shop,pays=[],onNewShipment,onView,onEdi
               <th style={{padding:"10px 8px 10px 16px",background:"#f8fafc",borderBottom:"1px solid #e2e8f0",width:34}}>
                 <input type="checkbox" checked={allTicked} disabled={selectable.length===0} onChange={toggleAll} title="Tick all unpaid shipments shown" style={{cursor:"pointer"}}/>
               </th>
-              {["Shipment ID","Supplier","Agent","Tracking","Amount","Payment","Status","Docs","Actions"].map(h=>(
+              {["Date","Shipment ID","Supplier","Agent","Tracking","Amount","Payment","Status","Docs","Actions"].map(h=>(
                 <th key={h} style={{padding:"10px 16px",fontSize:11,fontWeight:800,color:"#64748b",
                   textTransform:"uppercase",letterSpacing:"0.05em",background:"#f8fafc",
                   borderBottom:"1px solid #e2e8f0",whiteSpace:"nowrap",
@@ -6199,17 +6237,35 @@ const LogisticsTabPanel=({logs=[],shopId,shop,pays=[],onNewShipment,onView,onEdi
           </thead>
           <tbody>
             {filtered.length===0?(
-              <tr><td colSpan={10} style={{padding:"60px 20px",textAlign:"center",color:"#94a3b8"}}>
+              <tr><td colSpan={11} style={{padding:"60px 20px",textAlign:"center",color:"#94a3b8"}}>
                 <div style={{fontSize:36,marginBottom:10}}>🚚</div>
-                <p style={{margin:0,fontSize:14,fontWeight:600}}>{(search||statusFilter!=="ALL"||payFilter!=="ALL")?"No shipments match":"No shipments yet"}</p>
+                <p style={{margin:0,fontSize:14,fontWeight:600}}>{(search||statusFilter!=="ALL"||payFilter!=="ALL"||agentFilter!=="ALL"||monthFilter!=="ALL")?"No shipments match":"No shipments yet"}</p>
                 <p style={{margin:"6px 0 0",fontSize:12}}>Click "+ New Shipment" to add one</p>
               </td></tr>
-            ):filtered.map((l,i)=>{
+            ):sorted.map((l,i)=>{
               const sc=statusColor[l.status||"PENDING"]||{bg:"#f8fafc",color:"#64748b",border:"#e2e8f0"};
               const hasDocs=(l.documents||[]).length>0;
               const pay=payOf[keyOf(l)];
+              const gk=groupKeyOf(l);
+              const newGroup=i===0||groupKeyOf(sorted[i-1])!==gk;
+              const grp=newGroup?sorted.filter(x=>groupKeyOf(x)===gk):[];
+              const grpUnpaid=grp.filter(x=>!payOf[keyOf(x)]);
+              const grpAllTicked=grpUnpaid.length>0&&grpUnpaid.every(x=>sel[keyOf(x)]);
+              const grpTotal=grp.reduce((a,x)=>a+(Number(x.cost)||0),0);
               return(
-                <tr key={l.uuid||l.id}
+                <React.Fragment key={l.uuid||l.id}>
+                {newGroup&&(
+                  <tr style={{background:gk[0]==="P"?"#f0fdf4":"#fff7ed"}}>
+                    <td style={{padding:"8px 8px 8px 16px",borderTop:"1px solid #e2e8f0"}}>
+                      {grpUnpaid.length>0&&<input type="checkbox" checked={grpAllTicked} title="Tick every unpaid invoice in this group" style={{cursor:"pointer"}}
+                        onChange={()=>setSel(p=>{const n={...p};grpUnpaid.forEach(x=>{n[keyOf(x)]=!grpAllTicked;});return n;})}/>}
+                    </td>
+                    <td colSpan={10} style={{padding:"8px 16px",borderTop:"1px solid #e2e8f0",fontSize:11,fontWeight:800,letterSpacing:"0.06em",color:gk[0]==="P"?"#166534":"#9a3412"}}>
+                      {monthLabel(monthOf(l))}{gk[0]==="U"?" · UNPAID":(gk[0]==="P"?" · PAID":"")} · {grp.length} invoice{grp.length!==1?"s":""} · {_lgMoney(shop,grpTotal)}
+                    </td>
+                  </tr>
+                )}
+                <tr
                   style={{background:i%2===0?"white":"#fafafa",borderBottom:"1px solid #f1f5f9",
                     transition:"background 0.1s",cursor:"pointer"}}
                   onMouseEnter={e=>e.currentTarget.style.background=shop.accent+"0d"}
@@ -6219,6 +6275,8 @@ const LogisticsTabPanel=({logs=[],shopId,shop,pays=[],onNewShipment,onView,onEdi
                   <td style={{padding:"12px 8px 12px 16px"}} onClick={e=>e.stopPropagation()}>
                     {!pay&&<input type="checkbox" checked={!!sel[keyOf(l)]} onChange={()=>toggle(l)} style={{cursor:"pointer"}}/>}
                   </td>
+                  {/* Date */}
+                  <td style={{padding:"12px 16px",fontSize:12,color:"#475569",whiteSpace:"nowrap"}}>{_lgDate(dateOf(l))||"—"}</td>
                   {/* Shipment ID */}
                   <td style={{padding:"12px 16px"}} onClick={e=>e.stopPropagation()}>
                     <span style={{fontFamily:"DM Mono,monospace",fontWeight:800,fontSize:12,color:shop.accent}}>
@@ -6299,6 +6357,7 @@ const LogisticsTabPanel=({logs=[],shopId,shop,pays=[],onNewShipment,onView,onEdi
                     </div>
                   </td>
                 </tr>
+                </React.Fragment>
               );
             })}
           </tbody>
