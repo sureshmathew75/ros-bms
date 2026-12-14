@@ -48,3 +48,27 @@ export const deleteLogisticsPayment = async (id, shopId) => {
   if (error) throw new Error(error.message);
   return true;
 };
+
+/* Inward / Outward type of each shipment (table logistics_types).
+   Inward = shipping paid to bring stock in. Outward = shipping paid to deliver to customers.
+   A shipment with no row here counts as Inward. Keyed by the shipment ID (SHP-xxxx). */
+export const loadLogisticsTypes = async (shopId) => {
+  try {
+    const sb = await getSb();
+    const { data, error } = await sb.from("logistics_types").select("*").eq("shop_id", shopId);
+    if (error) { console.warn("Logistics types not loaded (create the logistics_types table in Supabase):", error.message); return {}; }
+    const m = {};
+    (data || []).forEach((r) => { m[r.shipment_key] = { direction: r.direction === "OUT" ? "OUT" : "IN", ref: r.ref || "" }; });
+    return m;
+  } catch (e) { console.warn("Logistics types not loaded:", e && e.message); return {}; }
+};
+export const saveLogisticsTypes = async (shopId, rows) => {
+  if (!rows || !rows.length) return true;
+  const sb = await getSb();
+  const { error } = await sb.from("logistics_types").upsert(
+    rows.map((r) => ({ shop_id: shopId, shipment_key: r.key, direction: r.direction === "OUT" ? "OUT" : "IN", ref: r.ref || "" })),
+    { onConflict: "shop_id,shipment_key" }
+  );
+  if (error) throw new Error(error.message);
+  return true;
+};

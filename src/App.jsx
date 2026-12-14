@@ -70,7 +70,7 @@ import { dbLoadSales, dbSaveSale, dbDeleteSale, dbSaveCustomer, dbLoadCustomers,
   dbLoadSalesBonusRecords, dbSaveSalesBonusRecord, dbDeleteSalesBonusRecord,
   dbLoadPettyCash, dbAddPettyCashIssue, dbAddPettyCashSpend, dbEditPettyCashIssue, dbEditPettyCashSpend, dbDeletePettyCash,
   dbLoadDayBookNotes, dbLoadMemos } from "./db";
-import { loadLogisticsPayments, addLogisticsPayment, deleteLogisticsPayment } from "./logisticsPayments";
+import { loadLogisticsPayments, addLogisticsPayment, deleteLogisticsPayment, loadLogisticsTypes, saveLogisticsTypes } from "./logisticsPayments";
 /* =========================================================
    CONFIG / CONSTANTS
    ========================================================= */
@@ -5931,7 +5931,9 @@ const _lgDate=(d)=>{const x=String(d||"").slice(0,10).split("-");return x.length
 const _lgInp={width:"100%",boxSizing:"border-box",padding:"9px 12px",borderRadius:9,border:"1px solid #e2e8f0",fontSize:13,fontFamily:"inherit",outline:"none",background:"white"};
 const _lgLab={display:"block",fontSize:11,fontWeight:800,color:"#64748b",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:5};
 
-const LogisticsPayModal=({shop,items,onClose,onSave})=>{
+const LogisticsPayModal=({shop,items,onClose,onSave,typeOf=()=>"IN"})=>{
+  const inTot=parseFloat(items.filter(l=>typeOf(l)!=="OUT").reduce((a,l)=>a+(Number(l.cost)||0),0).toFixed(2));
+  const outTot=parseFloat(items.filter(l=>typeOf(l)==="OUT").reduce((a,l)=>a+(Number(l.cost)||0),0).toFixed(2));
   const total=parseFloat(items.reduce((a,l)=>a+(Number(l.cost)||0),0).toFixed(2));
   const [date,setDate]=React.useState(localTodayISO());
   const [method,setMethod]=React.useState("Bank transfer");
@@ -5965,6 +5967,7 @@ const LogisticsPayModal=({shop,items,onClose,onSave})=>{
                 <div key={l.uuid||l.id} style={{display:"flex",justifyContent:"space-between",gap:10,padding:"9px 14px",fontSize:12,borderTop:i===0?"none":"1px solid #f1f5f9"}}>
                   <span style={{minWidth:0}}>
                     <strong style={{fontFamily:"DM Mono,monospace",color:shop.accent}}>{l.id}</strong>
+                    <span style={{fontSize:9,fontWeight:800,marginLeft:6,padding:"1px 6px",borderRadius:999,background:typeOf(l)==="OUT"?"#ffedd5":"#dbeafe",color:typeOf(l)==="OUT"?"#c2410c":"#1d4ed8"}}>{typeOf(l)==="OUT"?"OUTWARD":"INWARD"}</span>
                     <span style={{color:"#64748b"}}> · {l.supplier||l.agent||l.agentCustom||"—"}{(l.track||l.trackingNo)?(" · "+(l.track||l.trackingNo)):""}</span>
                   </span>
                   <strong style={{whiteSpace:"nowrap"}}>{_lgMoney(shop,l.cost)}</strong>
@@ -5974,6 +5977,12 @@ const LogisticsPayModal=({shop,items,onClose,onSave})=>{
             <div style={{display:"flex",justifyContent:"space-between",padding:"10px 14px",background:"#f8fafc",borderTop:"1px solid #e2e8f0",fontSize:13,fontWeight:800,color:"#0f172a"}}>
               <span>Invoices total</span><span>{_lgMoney(shop,total)}</span>
             </div>
+            {inTot>0&&outTot>0&&(
+              <div style={{display:"flex",justifyContent:"space-between",padding:"7px 14px",background:"#f8fafc",borderTop:"1px solid #e2e8f0",fontSize:12,color:"#475569"}}>
+                <span>Inward (stock) <strong style={{color:"#1d4ed8"}}>{_lgMoney(shop,inTot)}</strong></span>
+                <span>Outward (delivery) <strong style={{color:"#c2410c"}}>{_lgMoney(shop,outTot)}</strong></span>
+              </div>
+            )}
           </div>
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12}}>
             <div><label style={_lgLab}>Payment date</label><input type="date" value={date} max={localTodayISO()} onChange={e=>setDate(e.target.value)} style={_lgInp}/></div>
@@ -6001,9 +6010,11 @@ const LogisticsPayModal=({shop,items,onClose,onSave})=>{
   );
 };
 
-const LogisticsPayView=({shop,pay,logs,onClose,onRemove})=>{
+const LogisticsPayView=({shop,pay,logs,onClose,onRemove,typeOf=()=>"IN"})=>{
   const rows=(pay.shipmentIds||[]).map(k=>({k,l:logs.find(x=>(x.uuid||x.id)===k)}));
   const diff=parseFloat((pay.amount-pay.total).toFixed(2));
+  const vIn=parseFloat(rows.filter(x=>x.l&&typeOf(x.l)!=="OUT").reduce((a,x)=>a+(Number(x.l.cost)||0),0).toFixed(2));
+  const vOut=parseFloat(rows.filter(x=>x.l&&typeOf(x.l)==="OUT").reduce((a,x)=>a+(Number(x.l.cost)||0),0).toFixed(2));
   const line=(label,val)=>(
     <div style={{display:"flex",justifyContent:"space-between",gap:12,fontSize:13,padding:"4px 0"}}><span style={{color:"#64748b"}}>{label}</span><span style={{fontWeight:700,color:"#0f172a",textAlign:"right"}}>{val}</span></div>
   );
@@ -6029,6 +6040,7 @@ const LogisticsPayView=({shop,pay,logs,onClose,onRemove})=>{
               <div key={k} style={{display:"flex",justifyContent:"space-between",gap:10,padding:"9px 14px",fontSize:12,borderTop:i===0?"none":"1px solid #f1f5f9"}}>
                 <span style={{minWidth:0}}>
                   <strong style={{fontFamily:"DM Mono,monospace",color:shop.accent}}>{l?l.id:k}</strong>
+                  {l&&<span style={{fontSize:9,fontWeight:800,marginLeft:6,padding:"1px 6px",borderRadius:999,background:typeOf(l)==="OUT"?"#ffedd5":"#dbeafe",color:typeOf(l)==="OUT"?"#c2410c":"#1d4ed8"}}>{typeOf(l)==="OUT"?"OUTWARD":"INWARD"}</span>}
                   <span style={{color:"#64748b"}}> · {l?(l.supplier||l.agent||l.agentCustom||"—"):"(this shipment was deleted)"}{l&&(l.track||l.trackingNo)?(" · "+(l.track||l.trackingNo)):""}</span>
                 </span>
                 <strong style={{whiteSpace:"nowrap"}}>{l?_lgMoney(shop,l.cost):"—"}</strong>
@@ -6037,6 +6049,8 @@ const LogisticsPayView=({shop,pay,logs,onClose,onRemove})=>{
           </div>
           <div style={{padding:"10px 14px",borderRadius:12,background:"#f8fafc",border:"1px solid #e2e8f0",marginBottom:16}}>
             {line("Invoices total",_lgMoney(shop,pay.total))}
+            {vIn>0&&line("  of which Inward (stock)",_lgMoney(shop,vIn))}
+            {vOut>0&&line("  of which Outward (delivery)",_lgMoney(shop,vOut))}
             {line("Amount paid",_lgMoney(shop,pay.amount))}
             {Math.abs(diff)>0.004&&line(diff<0?"Short paid":"Paid extra",_lgMoney(shop,Math.abs(diff)))}
           </div>
@@ -6050,10 +6064,11 @@ const LogisticsPayView=({shop,pay,logs,onClose,onRemove})=>{
   );
 };
 
-const LogisticsTabPanel=({logs=[],shopId,shop,pays=[],onNewShipment,onView,onEdit,onDelete,onSavePay,onDeletePay})=>{
+const LogisticsTabPanel=({logs=[],shopId,shop,pays=[],types={},onSetType,onNewShipment,onView,onEdit,onDelete,onSavePay,onDeletePay})=>{
   const [search,setSearch]=React.useState("");
   const [statusFilter,setStatusFilter]=React.useState("ALL");
   const [payFilter,setPayFilter]=React.useState("ALL");
+  const [dirFilter,setDirFilter]=React.useState("ALL");   // ALL | IN (stock arriving) | OUT (delivery to customers)
   const [sortMode,setSortMode]=React.useState("UNPAID_FIRST");   // unpaid invoices stay on top, oldest first, so old credit bills are easy to find
   const [agentFilter,setAgentFilter]=React.useState("ALL");
   const [monthFilter,setMonthFilter]=React.useState("ALL");
@@ -6062,6 +6077,8 @@ const LogisticsTabPanel=({logs=[],shopId,shop,pays=[],onNewShipment,onView,onEdi
   const [viewPay,setViewPay]=React.useState(null);
 
   const keyOf=(l)=>l.uuid||l.id;
+  const typeOf=(l)=>(types[l.id]&&types[l.id].direction)||"IN";   // no entry = Inward
+  const refOf=(l)=>(types[l.id]&&types[l.id].ref)||"";
   const dateOf=(l)=>String(l.date||l.dispatchDate||l.disp||"").slice(0,10);
   const monthOf=(l)=>dateOf(l).slice(0,7)||"none";
   const agentOf=(l)=>String(l.agent||l.agentCustom||"").trim();
@@ -6080,7 +6097,8 @@ const LogisticsTabPanel=({logs=[],shopId,shop,pays=[],onNewShipment,onView,onEdi
     const matchP=payFilter==="ALL"||(payFilter==="PAID"?isPaid:!isPaid);
     const matchA=agentFilter==="ALL"||agentOf(l)===agentFilter;
     const matchM=monthFilter==="ALL"||monthOf(l)===monthFilter;
-    return matchQ&&matchS&&matchP&&matchA&&matchM;
+    const matchD=dirFilter==="ALL"||typeOf(l)===dirFilter;
+    return matchQ&&matchS&&matchP&&matchA&&matchM&&matchD;
   });
   const sorted=filtered.slice().sort((a,b)=>{
     const da=dateOf(a),db=dateOf(b);
@@ -6096,6 +6114,8 @@ const LogisticsTabPanel=({logs=[],shopId,shop,pays=[],onNewShipment,onView,onEdi
   const months=[...new Set(logs.map(monthOf))].sort().reverse();
 
   const statuses=["ALL",...new Set(logs.map(l=>l.status||"PENDING").filter(Boolean))];
+  const inCount=logs.filter(l=>typeOf(l)!=="OUT").length;
+  const outCount=logs.length-inCount;
   const paidCount=logs.filter(l=>payOf[keyOf(l)]).length;
   const unpaidCount=logs.length-paidCount;
 
@@ -6140,6 +6160,8 @@ const LogisticsTabPanel=({logs=[],shopId,shop,pays=[],onNewShipment,onView,onEdi
   const fmtAmt=(v)=>v>0?(shop.symbol||"£")+Number(v).toLocaleString("en-GB",{minimumFractionDigits:2,maximumFractionDigits:2}):"—";
 
   const billed=filtered.reduce((a,l)=>a+(Number(l.cost)||0),0);
+  const billedIn=filtered.filter(l=>typeOf(l)!=="OUT").reduce((a,l)=>a+(Number(l.cost)||0),0);
+  const billedOut=billed-billedIn;
   const paidAmt=filtered.filter(l=>payOf[keyOf(l)]).reduce((a,l)=>a+(Number(l.cost)||0),0);
 
   return(
@@ -6158,6 +6180,10 @@ const LogisticsTabPanel=({logs=[],shopId,shop,pays=[],onNewShipment,onView,onEdi
                   style={{padding:"8px 16px",borderRadius:10,border:"none",background:"#16a34a",color:"white",fontSize:13,fontWeight:800,cursor:"pointer",fontFamily:"inherit",boxShadow:"0 2px 8px rgba(22,163,74,0.35)",whiteSpace:"nowrap"}}>
                   💳 Pay selected ({selected.length}) · {_lgMoney(shop,selTotal)}
                 </button>
+                {onSetType&&[["IN","Mark Inward","#1d4ed8","#dbeafe","#93c5fd"],["OUT","Mark Outward","#c2410c","#ffedd5","#fdba74"]].map(([k,lab,col,bg,bd])=>(
+                  <button key={k} onClick={async()=>{const ok=await onSetType(selected.map(l=>l.id),k);if(ok)setSel({});}}
+                    style={{padding:"8px 12px",borderRadius:10,border:"1px solid "+bd,background:bg,color:col,fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>{lab}</button>
+                ))}
                 <button onClick={()=>setSel({})}
                   style={{padding:"8px 12px",borderRadius:10,border:"1px solid #e2e8f0",background:"white",color:"#64748b",fontSize:12,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>Clear</button>
               </>
@@ -6172,6 +6198,16 @@ const LogisticsTabPanel=({logs=[],shopId,shop,pays=[],onNewShipment,onView,onEdi
               + New Shipment
             </button>
           </div>
+        </div>
+        {/* Inward / Outward */}
+        <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:10}}>
+          {[["ALL","All shipments ("+logs.length+")","#334155","#f1f5f9","#cbd5e1"],["IN","⬇ Inward ("+inCount+")","#1d4ed8","#dbeafe","#93c5fd"],["OUT","⬆ Outward ("+outCount+")","#c2410c","#ffedd5","#fdba74"]].map(([k,lab,col,bg,bd])=>(
+            <button key={k} onClick={()=>setDirFilter(k)}
+              style={{padding:"6px 16px",borderRadius:10,fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit",
+                border:"2px solid "+(dirFilter===k?bd:"#e2e8f0"),background:dirFilter===k?bg:"white",color:dirFilter===k?col:"#64748b"}}>
+              {lab}
+            </button>
+          ))}
         </div>
         {/* Status filter */}
         <div style={{display:"flex",gap:5,flexWrap:"wrap"}}>
@@ -6227,7 +6263,7 @@ const LogisticsTabPanel=({logs=[],shopId,shop,pays=[],onNewShipment,onView,onEdi
               <th style={{padding:"10px 8px 10px 16px",background:"#f8fafc",borderBottom:"1px solid #e2e8f0",width:34}}>
                 <input type="checkbox" checked={allTicked} disabled={selectable.length===0} onChange={toggleAll} title="Tick all unpaid shipments shown" style={{cursor:"pointer"}}/>
               </th>
-              {["Date","Shipment ID","Supplier","Agent","Tracking","Amount","Payment","Status","Docs","Actions"].map(h=>(
+              {["Date","Shipment ID","Supplier / Customer","Agent","Tracking","Amount","Payment","Status","Docs","Actions"].map(h=>(
                 <th key={h} style={{padding:"10px 16px",fontSize:11,fontWeight:800,color:"#64748b",
                   textTransform:"uppercase",letterSpacing:"0.05em",background:"#f8fafc",
                   borderBottom:"1px solid #e2e8f0",whiteSpace:"nowrap",
@@ -6239,7 +6275,7 @@ const LogisticsTabPanel=({logs=[],shopId,shop,pays=[],onNewShipment,onView,onEdi
             {filtered.length===0?(
               <tr><td colSpan={11} style={{padding:"60px 20px",textAlign:"center",color:"#94a3b8"}}>
                 <div style={{fontSize:36,marginBottom:10}}>🚚</div>
-                <p style={{margin:0,fontSize:14,fontWeight:600}}>{(search||statusFilter!=="ALL"||payFilter!=="ALL"||agentFilter!=="ALL"||monthFilter!=="ALL")?"No shipments match":"No shipments yet"}</p>
+                <p style={{margin:0,fontSize:14,fontWeight:600}}>{(search||statusFilter!=="ALL"||payFilter!=="ALL"||agentFilter!=="ALL"||monthFilter!=="ALL"||dirFilter!=="ALL")?"No shipments match":"No shipments yet"}</p>
                 <p style={{margin:"6px 0 0",fontSize:12}}>Click "+ New Shipment" to add one</p>
               </td></tr>
             ):sorted.map((l,i)=>{
@@ -6282,11 +6318,14 @@ const LogisticsTabPanel=({logs=[],shopId,shop,pays=[],onNewShipment,onView,onEdi
                     <span style={{fontFamily:"DM Mono,monospace",fontWeight:800,fontSize:12,color:shop.accent}}>
                       {fmtId(l.id)}
                     </span>
-                    {l.order&&<div style={{fontSize:10,color:"#94a3b8",marginTop:2}}>PO: {l.order}</div>}
+                    <div style={{marginTop:3}}>
+                      <span style={{fontSize:9,fontWeight:800,padding:"1px 7px",borderRadius:999,background:typeOf(l)==="OUT"?"#ffedd5":"#dbeafe",color:typeOf(l)==="OUT"?"#c2410c":"#1d4ed8"}}>{typeOf(l)==="OUT"?"⬆ OUTWARD":"⬇ INWARD"}</span>
+                    </div>
+                    {l.order&&typeOf(l)!=="OUT"&&<div style={{fontSize:10,color:"#94a3b8",marginTop:2}}>PO: {l.order}</div>}
                   </td>
                   {/* Supplier */}
                   <td style={{padding:"12px 16px",fontWeight:600,color:"#1e293b",maxWidth:140,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
-                    {l.supplier||"—"}
+                    {typeOf(l)==="OUT"?(refOf(l)||"—"):(l.supplier||"—")}
                   </td>
                   {/* Agent */}
                   <td style={{padding:"12px 16px",color:"#64748b",maxWidth:120,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
@@ -6370,6 +6409,7 @@ const LogisticsTabPanel=({logs=[],shopId,shop,pays=[],onNewShipment,onView,onEdi
           justifyContent:"space-between",flexWrap:"wrap",gap:10,fontSize:12,color:"#64748b",background:"#f8fafc"}}>
           <span>{filtered.length} shipment{filtered.length!==1?"s":""}</span>
           <span style={{display:"flex",gap:18,flexWrap:"wrap"}}>
+            {dirFilter==="ALL"&&billedIn>0&&billedOut>0&&<span>Inward <strong style={{color:"#1d4ed8"}}>{fmtAmt(billedIn)}</strong> · Outward <strong style={{color:"#c2410c"}}>{fmtAmt(billedOut)}</strong></span>}
             <span>Billed: <strong style={{color:"#0f172a"}}>{fmtAmt(billed)}</strong></span>
             <span>Paid: <strong style={{color:"#166534"}}>{fmtAmt(paidAmt)}</strong></span>
             <span>Outstanding: <strong style={{color:"#b45309"}}>{fmtAmt(billed-paidAmt)}</strong></span>
@@ -6377,8 +6417,8 @@ const LogisticsTabPanel=({logs=[],shopId,shop,pays=[],onNewShipment,onView,onEdi
         </div>
       )}
 
-      {payOpen&&selected.length>0&&<LogisticsPayModal shop={shop} items={selected} onClose={()=>setPayOpen(false)} onSave={savePay}/>}
-      {viewPay&&<LogisticsPayView shop={shop} pay={viewPay} logs={logs} onClose={()=>setViewPay(null)} onRemove={removePay}/>}
+      {payOpen&&selected.length>0&&<LogisticsPayModal shop={shop} items={selected} typeOf={typeOf} onClose={()=>setPayOpen(false)} onSave={savePay}/>}
+      {viewPay&&<LogisticsPayView shop={shop} pay={viewPay} logs={logs} typeOf={typeOf} onClose={()=>setViewPay(null)} onRemove={removePay}/>}
     </div>
   );
 };
@@ -8358,6 +8398,7 @@ const ShopDashboard=({shopId,onBack,user,onLogout,salesData,setSalesData,custome
   const [expCats,setExpCats]=useState([]);
   const [histData,setHistData]=useState([]);
   const [logData,setLogData]=useState([]);
+  const [logTypes,setLogTypes]=useState({});   // shipment ID -> {direction:"IN"|"OUT", ref}; no entry = Inward
   const [logPays,setLogPays]=useState([]);   // payments made to couriers; one payment can cover many shipments
   const [markDeliveredSale,setMarkDeliveredSale]=useState(null);
   const [editPurchRow,setEditPurchRow]=useState(null);
@@ -8627,6 +8668,7 @@ const ShopDashboard=({shopId,onBack,user,onLogout,salesData,setSalesData,custome
     dbLoadHistoricalData(shopId).then(d=>{if(d)setHistData(d);}).catch(()=>{});
     dbLoadLogistics(shopId).then(d=>{if(d)setLogData(d);}).catch(()=>{});
     loadLogisticsPayments(shopId).then(d=>setLogPays(d||[])).catch(()=>{});
+    loadLogisticsTypes(shopId).then(d=>setLogTypes(d||{})).catch(()=>{});
   },[shopId]);
 
   // Prices an admin changed on the Price List tab sit on top of the built-in list — load them once so New Sale, Edit Sale and the checks use them.
@@ -10535,6 +10577,17 @@ return(
               shopId={shopId}
               shop={shop}
               pays={logPays}
+              types={logTypes}
+              onSetType={async(keys,direction)=>{
+                try{
+                  await saveLogisticsTypes(shopId,keys.map(k=>({key:k,direction,ref:(logTypes[k]&&logTypes[k].ref)||""})));
+                  setLogTypes(prev=>{const n={...prev};keys.forEach(k=>{n[k]={direction,ref:(prev[k]&&prev[k].ref)||""};});return n;});
+                  return true;
+                }catch(err){
+                  showAlert("Couldn't change the type. If this is the first time, run logistics_types.sql in Supabase.\n\n"+(err&&err.message?err.message:""));
+                  return false;
+                }
+              }}
               onSavePay={async(rec)=>{
                 try{
                   const full={...rec,shopId,createdBy:user?.name||""};
@@ -11362,10 +11415,14 @@ return(
         <Modal title="✏️ Edit Shipment" onClose={()=>setEditLogRow(null)} accent={shop.accent}>
           <NewShipmentForm shopId={shopId} shop={shop} purch={purch}
             initialValues={editLogRow}
-            onSave={async(form)=>{
+            typeInfo={logTypes[editLogRow.id]}
+            onSave={async(form0)=>{
+              const {_direction,_outRef,...form}=form0;
               const uuid=editLogRow.uuid||editLogRow.id;
               const result=await dbSaveLogistic(shopId,{...form,_uuid:uuid});
               if(result&&result.error){showAlert("Update failed: "+result.error);return;}
+              try{await saveLogisticsTypes(shopId,[{key:form.shipmentId,direction:_direction,ref:_outRef}]);setLogTypes(prev=>({...prev,[form.shipmentId]:{direction:_direction,ref:_outRef||""}}));}
+              catch(err){showAlert("The shipment was saved, but its Inward / Outward type could not be saved. Please run logistics_types.sql in Supabase.\n\n"+(err&&err.message?err.message:""));}
               const fresh=await dbLoadLogistics(shopId);
               if(fresh) setLogData(fresh);
               setEditLogRow(null);
@@ -11377,12 +11434,15 @@ return(
       {modal==="new-shipment"&&(
         <Modal title="🚚 New Shipment" onClose={()=>setModal(null)} accent={shop.accent}>
           <NewShipmentForm shopId={shopId} shop={shop} purch={purch}
-            onSave={async(form)=>{
+            onSave={async(form0)=>{
+              const {_direction,_outRef,...form}=form0;
               const result = await dbSaveLogistic(shopId, form);
               if(result && result.error){
                 showAlert("Save failed: " + result.error);
                 return;
               }
+              try{await saveLogisticsTypes(shopId,[{key:form.shipmentId,direction:_direction,ref:_outRef}]);setLogTypes(prev=>({...prev,[form.shipmentId]:{direction:_direction,ref:_outRef||""}}));}
+              catch(err){showAlert("The shipment was saved, but its Inward / Outward type could not be saved. Please run logistics_types.sql in Supabase.\n\n"+(err&&err.message?err.message:""));}
               const fresh = await dbLoadLogistics(shopId);
               if(fresh) setLogData(fresh);
               setModal(null);
@@ -19619,7 +19679,9 @@ const EditSaleForm=({shopId,shop,sale,onSave,onClose,customers=[],allSales=[],is
   );
 };
 
-const NewShipmentForm=({shopId,shop,purch,onSave,onClose,initialValues=null})=>{
+const NewShipmentForm=({shopId,shop,purch,onSave,onClose,initialValues=null,typeInfo=null})=>{
+  const [direction,setDirection]=useState((typeInfo&&typeInfo.direction)||"IN");   // IN = stock arriving, OUT = delivery to a customer
+  const [outRef,setOutRef]=useState((typeInfo&&typeInfo.ref)||"");
   const defaultForm={
     date:         new Date().toISOString().slice(0,10),
     shipmentId:   "SHP-"+String(Math.floor(Math.random()*9000)+1000),
@@ -19700,6 +19762,20 @@ const NewShipmentForm=({shopId,shop,purch,onSave,onClose,initialValues=null})=>{
   return(
     <div style={{display:"flex",flexDirection:"column",gap:0,maxHeight:"68vh",overflowY:"auto",padding:"4px 20px 20px"}}>
 
+      {/* TYPE: inward (stock arriving) or outward (delivery to a customer) */}
+      <Divider title="Type"/>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:16}}>
+        {[["IN","⬇ Inward","Stock arriving from a supplier"],["OUT","⬆ Outward","Delivery to a customer"]].map(([k,t,d])=>(
+          <button key={k} type="button" onClick={()=>setDirection(k)}
+            style={{padding:"11px 12px",borderRadius:12,textAlign:"left",cursor:"pointer",fontFamily:"inherit",
+              border:"2px solid "+(direction===k?(k==="IN"?"#2563eb":"#ea580c"):"#e2e8f0"),
+              background:direction===k?(k==="IN"?"#eff6ff":"#fff7ed"):"white"}}>
+            <div style={{fontSize:13,fontWeight:800,color:direction===k?(k==="IN"?"#1d4ed8":"#c2410c"):"#475569"}}>{t}</div>
+            <div style={{fontSize:11,color:"#64748b",marginTop:2}}>{d}</div>
+          </button>
+        ))}
+      </div>
+
       {/* SHIPMENT INFO */}
       <Divider title="Shipment Info"/>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:16}}>
@@ -19721,9 +19797,17 @@ const NewShipmentForm=({shopId,shop,purch,onSave,onClose,initialValues=null})=>{
         </div>
       </div>
 
-      {/* LINKED PURCHASE */}
-      <Divider title="Linked Purchase"/>
+      {/* LINKED PURCHASE (inward) / CUSTOMER (outward) */}
+      <Divider title={direction==="OUT"?"Customer Delivery":"Linked Purchase"}/>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:16}}>
+        {direction==="OUT"?(
+          <div style={{gridColumn:"1/-1"}}>
+            <label style={lbl}>Customer / Invoice no. (optional)</label>
+            <input value={outRef} onChange={e=>setOutRef(e.target.value)}
+              placeholder="e.g. customer name or sale invoice number" style={inp} onFocus={fo} onBlur={bl}/>
+          </div>
+        ):(
+          <>
         <div>
           <label style={lbl}>Link to Purchase ID</label>
           <select value={form.purchaseId} onChange={e=>handlePurchaseSelect(e.target.value)} style={inp}>
@@ -19736,6 +19820,8 @@ const NewShipmentForm=({shopId,shop,purch,onSave,onClose,initialValues=null})=>{
           <input value={form.supplier} onChange={e=>set("supplier",e.target.value)}
             placeholder="Auto-filled or enter" style={inp} onFocus={fo} onBlur={bl}/>
         </div>
+          </>
+        )}
         <div style={{gridColumn:"1/-1"}}>
           <label style={lbl}>Delivery Address</label>
           <textarea value={form.deliveryAddr} onChange={e=>set("deliveryAddr",e.target.value)}
@@ -19803,7 +19889,7 @@ const NewShipmentForm=({shopId,shop,purch,onSave,onClose,initialValues=null})=>{
 
       {/* ACTIONS */}
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,position:"sticky",bottom:0,background:"white",paddingBottom:2,paddingTop:6,borderTop:"1px solid #f1f5f9"}}>
-        <button onClick={()=>onSave(form)}
+        <button onClick={()=>onSave({...form,_direction:direction,_outRef:direction==="OUT"?outRef.trim():""})}
           style={{padding:"12px 0",borderRadius:11,border:"none",background:shop.accent,color:"white",fontWeight:800,fontSize:14,cursor:"pointer",fontFamily:"inherit",boxShadow:"0 4px 14px "+shop.accent+"44"}}>
           🚚 Save Shipment
         </button>
