@@ -70,6 +70,7 @@ import { dbLoadSales, dbSaveSale, dbDeleteSale, dbSaveCustomer, dbLoadCustomers,
   dbLoadSalesBonusRecords, dbSaveSalesBonusRecord, dbDeleteSalesBonusRecord,
   dbLoadPettyCash, dbAddPettyCashIssue, dbAddPettyCashSpend, dbEditPettyCashIssue, dbEditPettyCashSpend, dbDeletePettyCash,
   dbLoadDayBookNotes, dbLoadMemos } from "./db";
+import { loadLogisticsPayments, addLogisticsPayment, deleteLogisticsPayment } from "./logisticsPayments";
 /* =========================================================
    CONFIG / CONSTANTS
    ========================================================= */
@@ -5922,22 +5923,181 @@ const AgentsTabPanel=({shop,shopId,agents=[],setAgentData})=>{
 
 /* ═══════════════════════════════════════════════════════════
    LOGISTICS TAB PANEL
+   One payment can cover many shipments (invoices): tick the shipments, press "Pay selected",
+   and they are clubbed under one payment record (LPAY-…). See src/logisticsPayments.js.
    ═══════════════════════════════════════════════════════════ */
-const LogisticsTabPanel=({logs=[],shopId,shop,onNewShipment,onView,onEdit,onDelete})=>{
+const _lgMoney=(shop,v)=>(shop.symbol||"£")+Number(v||0).toLocaleString("en-GB",{minimumFractionDigits:2,maximumFractionDigits:2});
+const _lgDate=(d)=>{const x=String(d||"").slice(0,10).split("-");return x.length===3?(x[2]+"/"+x[1]+"/"+x[0].slice(2)):"";};
+const _lgInp={width:"100%",boxSizing:"border-box",padding:"9px 12px",borderRadius:9,border:"1px solid #e2e8f0",fontSize:13,fontFamily:"inherit",outline:"none",background:"white"};
+const _lgLab={display:"block",fontSize:11,fontWeight:800,color:"#64748b",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:5};
+
+const LogisticsPayModal=({shop,items,onClose,onSave})=>{
+  const total=parseFloat(items.reduce((a,l)=>a+(Number(l.cost)||0),0).toFixed(2));
+  const [date,setDate]=React.useState(localTodayISO());
+  const [method,setMethod]=React.useState("Bank transfer");
+  const [reference,setReference]=React.useState("");
+  const [amount,setAmount]=React.useState(String(total));
+  const [note,setNote]=React.useState("");
+  const [busy,setBusy]=React.useState(false);
+  const paidNum=parseFloat(amount)||0;
+  const diff=parseFloat((paidNum-total).toFixed(2));
+  const save=async()=>{
+    if(!date){showAlert("Please choose the payment date.");return;}
+    if(date>localTodayISO()){showAlert("The payment date can't be in the future.");return;}
+    if(!(paidNum>0)){showAlert("Please enter the amount paid.");return;}
+    setBusy(true);
+    const ok=await onSave({date,method,reference:reference.trim(),amount:paidNum,total,note:note.trim()});
+    setBusy(false);
+    if(ok)onClose();
+  };
+  return(
+    <div style={{position:"fixed",inset:0,zIndex:90,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
+      <div style={{position:"absolute",inset:0,background:"rgba(0,0,0,0.5)",backdropFilter:"blur(4px)"}} onClick={onClose}/>
+      <div style={{position:"relative",background:"white",borderRadius:18,boxShadow:"0 24px 64px rgba(0,0,0,0.25)",width:"100%",maxWidth:560,maxHeight:"92vh",overflowY:"auto",zIndex:91}}>
+        <div style={{padding:"16px 20px",borderBottom:"1px solid #f1f5f9",display:"flex",justifyContent:"space-between",alignItems:"center",background:shop.accent+"10",borderRadius:"18px 18px 0 0"}}>
+          <h3 style={{margin:0,fontSize:15,fontWeight:800,color:"#0f172a"}}>💳 Pay {items.length} invoice{items.length!==1?"s":""} in one payment</h3>
+          <button onClick={onClose} style={{width:28,height:28,borderRadius:"50%",border:"none",background:"#f1f5f9",cursor:"pointer",fontSize:16,color:"#64748b"}}>×</button>
+        </div>
+        <div style={{padding:20}}>
+          <div style={{border:"1px solid #e2e8f0",borderRadius:12,overflow:"hidden",marginBottom:16}}>
+            <div style={{maxHeight:190,overflowY:"auto"}}>
+              {items.map((l,i)=>(
+                <div key={l.uuid||l.id} style={{display:"flex",justifyContent:"space-between",gap:10,padding:"9px 14px",fontSize:12,borderTop:i===0?"none":"1px solid #f1f5f9"}}>
+                  <span style={{minWidth:0}}>
+                    <strong style={{fontFamily:"DM Mono,monospace",color:shop.accent}}>{l.id}</strong>
+                    <span style={{color:"#64748b"}}> · {l.supplier||l.agent||l.agentCustom||"—"}{(l.track||l.trackingNo)?(" · "+(l.track||l.trackingNo)):""}</span>
+                  </span>
+                  <strong style={{whiteSpace:"nowrap"}}>{_lgMoney(shop,l.cost)}</strong>
+                </div>
+              ))}
+            </div>
+            <div style={{display:"flex",justifyContent:"space-between",padding:"10px 14px",background:"#f8fafc",borderTop:"1px solid #e2e8f0",fontSize:13,fontWeight:800,color:"#0f172a"}}>
+              <span>Invoices total</span><span>{_lgMoney(shop,total)}</span>
+            </div>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12}}>
+            <div><label style={_lgLab}>Payment date</label><input type="date" value={date} max={localTodayISO()} onChange={e=>setDate(e.target.value)} style={_lgInp}/></div>
+            <div><label style={_lgLab}>Paid by</label>
+              <select value={method} onChange={e=>setMethod(e.target.value)} style={_lgInp}>
+                {["Bank transfer","UPI","Card","Cash","Other"].map(m=><option key={m} value={m}>{m}</option>)}
+              </select>
+            </div>
+            <div><label style={_lgLab}>Reference</label><input value={reference} onChange={e=>setReference(e.target.value)} placeholder="Bank ref / transaction no." style={_lgInp}/></div>
+            <div><label style={_lgLab}>Amount paid</label><input type="number" min="0" step="0.01" value={amount} onChange={e=>setAmount(e.target.value)} style={_lgInp}/></div>
+          </div>
+          {Math.abs(diff)>0.004&&(
+            <div style={{marginBottom:12,padding:"8px 12px",borderRadius:9,background:"#fffbeb",border:"1px solid #fde68a",fontSize:12,fontWeight:600,color:"#92400e"}}>
+              {diff<0?("Paid "+_lgMoney(shop,-diff)+" less than the invoices total."):("Paid "+_lgMoney(shop,diff)+" more than the invoices total.")} The difference is recorded on the payment.
+            </div>
+          )}
+          <div style={{marginBottom:16}}><label style={_lgLab}>Note (optional)</label><input value={note} onChange={e=>setNote(e.target.value)} placeholder="e.g. weekly settlement" style={_lgInp}/></div>
+          <div style={{display:"flex",gap:10,justifyContent:"flex-end"}}>
+            <button onClick={onClose} style={{padding:"10px 18px",borderRadius:10,border:"1px solid #e2e8f0",background:"white",color:"#374151",fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>Cancel</button>
+            <button onClick={save} disabled={busy} style={{padding:"10px 22px",borderRadius:10,border:"none",background:"#16a34a",color:"white",fontSize:13,fontWeight:800,cursor:busy?"default":"pointer",fontFamily:"inherit",opacity:busy?0.6:1}}>{busy?"Saving…":"Save payment"}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const LogisticsPayView=({shop,pay,logs,onClose,onRemove})=>{
+  const rows=(pay.shipmentIds||[]).map(k=>({k,l:logs.find(x=>(x.uuid||x.id)===k)}));
+  const diff=parseFloat((pay.amount-pay.total).toFixed(2));
+  const line=(label,val)=>(
+    <div style={{display:"flex",justifyContent:"space-between",gap:12,fontSize:13,padding:"4px 0"}}><span style={{color:"#64748b"}}>{label}</span><span style={{fontWeight:700,color:"#0f172a",textAlign:"right"}}>{val}</span></div>
+  );
+  return(
+    <div style={{position:"fixed",inset:0,zIndex:90,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
+      <div style={{position:"absolute",inset:0,background:"rgba(0,0,0,0.5)",backdropFilter:"blur(4px)"}} onClick={onClose}/>
+      <div style={{position:"relative",background:"white",borderRadius:18,boxShadow:"0 24px 64px rgba(0,0,0,0.25)",width:"100%",maxWidth:540,maxHeight:"92vh",overflowY:"auto",zIndex:91}}>
+        <div style={{padding:"16px 20px",borderBottom:"1px solid #f1f5f9",display:"flex",justifyContent:"space-between",alignItems:"center",background:"#f0fdf4",borderRadius:"18px 18px 0 0"}}>
+          <h3 style={{margin:0,fontSize:15,fontWeight:800,color:"#14532d"}}>✅ Payment {pay.id}</h3>
+          <button onClick={onClose} style={{width:28,height:28,borderRadius:"50%",border:"none",background:"#dcfce7",cursor:"pointer",fontSize:16,color:"#166534"}}>×</button>
+        </div>
+        <div style={{padding:20}}>
+          <div style={{marginBottom:14}}>
+            {line("Date",_lgDate(pay.date)||"—")}
+            {line("Paid by",pay.method||"—")}
+            {pay.reference&&line("Reference",pay.reference)}
+            {pay.note&&line("Note",pay.note)}
+            {pay.createdBy&&line("Recorded by",pay.createdBy)}
+          </div>
+          <div style={{border:"1px solid #e2e8f0",borderRadius:12,overflow:"hidden",marginBottom:14}}>
+            <div style={{padding:"8px 14px",background:"#f8fafc",borderBottom:"1px solid #e2e8f0",fontSize:11,fontWeight:800,color:"#64748b",textTransform:"uppercase",letterSpacing:"0.05em"}}>Invoices covered ({rows.length})</div>
+            {rows.map(({k,l},i)=>(
+              <div key={k} style={{display:"flex",justifyContent:"space-between",gap:10,padding:"9px 14px",fontSize:12,borderTop:i===0?"none":"1px solid #f1f5f9"}}>
+                <span style={{minWidth:0}}>
+                  <strong style={{fontFamily:"DM Mono,monospace",color:shop.accent}}>{l?l.id:k}</strong>
+                  <span style={{color:"#64748b"}}> · {l?(l.supplier||l.agent||l.agentCustom||"—"):"(this shipment was deleted)"}{l&&(l.track||l.trackingNo)?(" · "+(l.track||l.trackingNo)):""}</span>
+                </span>
+                <strong style={{whiteSpace:"nowrap"}}>{l?_lgMoney(shop,l.cost):"—"}</strong>
+              </div>
+            ))}
+          </div>
+          <div style={{padding:"10px 14px",borderRadius:12,background:"#f8fafc",border:"1px solid #e2e8f0",marginBottom:16}}>
+            {line("Invoices total",_lgMoney(shop,pay.total))}
+            {line("Amount paid",_lgMoney(shop,pay.amount))}
+            {Math.abs(diff)>0.004&&line(diff<0?"Short paid":"Paid extra",_lgMoney(shop,Math.abs(diff)))}
+          </div>
+          <div style={{display:"flex",gap:10,justifyContent:"space-between"}}>
+            <button onClick={()=>onRemove(pay)} style={{padding:"9px 14px",borderRadius:10,border:"1px solid #fca5a5",background:"#fff5f5",color:"#dc2626",fontSize:12,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>Remove payment</button>
+            <button onClick={onClose} style={{padding:"9px 22px",borderRadius:10,border:"none",background:shop.accent,color:"white",fontSize:13,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const LogisticsTabPanel=({logs=[],shopId,shop,pays=[],onNewShipment,onView,onEdit,onDelete,onSavePay,onDeletePay})=>{
   const [search,setSearch]=React.useState("");
   const [statusFilter,setStatusFilter]=React.useState("ALL");
+  const [payFilter,setPayFilter]=React.useState("ALL");
+  const [sel,setSel]=React.useState({});
+  const [payOpen,setPayOpen]=React.useState(false);
+  const [viewPay,setViewPay]=React.useState(null);
+
+  const keyOf=(l)=>l.uuid||l.id;
+  const payOf=React.useMemo(()=>{const m={};(pays||[]).forEach(p=>(p.shipmentIds||[]).forEach(k=>{m[k]=p;}));return m;},[pays]);
 
   const filtered=logs.filter(l=>{
     const q=search.toLowerCase();
     const matchQ=!q||(l.id||"").toLowerCase().includes(q)||
       (l.supplier||"").toLowerCase().includes(q)||
       (l.agent||"").toLowerCase().includes(q)||
-      (l.track||"").toLowerCase().includes(q);
+      (l.track||"").toLowerCase().includes(q)||
+      (payOf[keyOf(l)]&&String(payOf[keyOf(l)].id).toLowerCase().includes(q));
     const matchS=statusFilter==="ALL"||(l.status||"")=== statusFilter;
-    return matchQ&&matchS;
+    const isPaid=!!payOf[keyOf(l)];
+    const matchP=payFilter==="ALL"||(payFilter==="PAID"?isPaid:!isPaid);
+    return matchQ&&matchS&&matchP;
   });
 
   const statuses=["ALL",...new Set(logs.map(l=>l.status||"PENDING").filter(Boolean))];
+  const paidCount=logs.filter(l=>payOf[keyOf(l)]).length;
+  const unpaidCount=logs.length-paidCount;
+
+  const selected=logs.filter(l=>sel[keyOf(l)]&&!payOf[keyOf(l)]);
+  const selTotal=selected.reduce((a,l)=>a+(Number(l.cost)||0),0);
+  const selectable=filtered.filter(l=>!payOf[keyOf(l)]);
+  const allTicked=selectable.length>0&&selectable.every(l=>sel[keyOf(l)]);
+  const toggle=(l)=>setSel(p=>({...p,[keyOf(l)]:!p[keyOf(l)]}));
+  const toggleAll=()=>setSel(p=>{const n={...p};selectable.forEach(l=>{n[keyOf(l)]=!allTicked;});return n;});
+
+  const savePay=async(f)=>{
+    const code={"ros-india":"IN","ros-selections":"SE","ros-hairlines":"HA"}[shopId]||"XX";
+    const nextNo=(pays||[]).reduce((m,p)=>Math.max(m,parseInt(String(p.id).split("-").pop(),10)||0),0)+1;
+    const rec={...f,id:"LPAY-"+code+"-"+String(nextNo).padStart(3,"0"),shipmentIds:selected.map(keyOf)};
+    const ok=await onSavePay(rec);
+    if(ok)setSel({});
+    return ok;
+  };
+  const removePay=async(p)=>{
+    if(!(await showConfirm("Remove payment "+p.id+"?\n\nThe invoices on it will show as Unpaid again.")))return;
+    await onDeletePay(p);
+    setViewPay(null);
+  };
 
   const statusColor={
     PENDING:    {bg:"#fef9c3",color:"#854d0e",border:"#fde047"},
@@ -5958,6 +6118,9 @@ const LogisticsTabPanel=({logs=[],shopId,shop,onNewShipment,onView,onEdit,onDele
 
   const fmtAmt=(v)=>v>0?(shop.symbol||"£")+Number(v).toLocaleString("en-GB",{minimumFractionDigits:2,maximumFractionDigits:2}):"—";
 
+  const billed=filtered.reduce((a,l)=>a+(Number(l.cost)||0),0);
+  const paidAmt=filtered.filter(l=>payOf[keyOf(l)]).reduce((a,l)=>a+(Number(l.cost)||0),0);
+
   return(
     <div>
       {/* Header */}
@@ -5965,12 +6128,22 @@ const LogisticsTabPanel=({logs=[],shopId,shop,onNewShipment,onView,onEdit,onDele
         <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:10,marginBottom:12}}>
           <div>
             <h2 style={{margin:0,fontSize:18,fontWeight:800,color:"#0f172a"}}>🚚 Logistics & Shipments</h2>
-            <p style={{margin:"2px 0 0",fontSize:12,color:"#64748b"}}>{logs.length} shipment{logs.length!==1?"s":""}</p>
+            <p style={{margin:"2px 0 0",fontSize:12,color:"#64748b"}}>{logs.length} shipment{logs.length!==1?"s":""}{unpaidCount>0?(" · "+unpaidCount+" unpaid"):""}</p>
           </div>
           <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+            {selected.length>0&&(
+              <>
+                <button onClick={()=>setPayOpen(true)}
+                  style={{padding:"8px 16px",borderRadius:10,border:"none",background:"#16a34a",color:"white",fontSize:13,fontWeight:800,cursor:"pointer",fontFamily:"inherit",boxShadow:"0 2px 8px rgba(22,163,74,0.35)",whiteSpace:"nowrap"}}>
+                  💳 Pay selected ({selected.length}) · {_lgMoney(shop,selTotal)}
+                </button>
+                <button onClick={()=>setSel({})}
+                  style={{padding:"8px 12px",borderRadius:10,border:"1px solid #e2e8f0",background:"white",color:"#64748b",fontSize:12,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>Clear</button>
+              </>
+            )}
             <input value={search} onChange={e=>setSearch(e.target.value)}
-              placeholder="Search ID, supplier, agent, tracking…"
-              style={{padding:"7px 14px",borderRadius:9,border:"1px solid #e2e8f0",fontSize:12,fontFamily:"inherit",outline:"none",width:240}}/>
+              placeholder="Search ID, supplier, agent, tracking, payment…"
+              style={{padding:"7px 14px",borderRadius:9,border:"1px solid #e2e8f0",fontSize:12,fontFamily:"inherit",outline:"none",width:260}}/>
             <button onClick={onNewShipment}
               style={{padding:"8px 18px",borderRadius:10,border:"none",background:shop.accent,
                 color:"white",fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:"inherit",
@@ -5994,6 +6167,18 @@ const LogisticsTabPanel=({logs=[],shopId,shop,onNewShipment,onView,onEdit,onDele
             );
           })}
         </div>
+        {/* Payment filter */}
+        <div style={{display:"flex",gap:5,flexWrap:"wrap",marginTop:8}}>
+          {[["ALL","All payments"],["UNPAID","Unpaid ("+unpaidCount+")"],["PAID","Paid ("+paidCount+")"]].map(([k,lab])=>(
+            <button key={k} onClick={()=>setPayFilter(k)}
+              style={{padding:"4px 12px",borderRadius:999,fontSize:11,fontWeight:700,cursor:"pointer",fontFamily:"inherit",
+                border:"1px solid "+(payFilter===k?(k==="PAID"?"#86efac":k==="UNPAID"?"#fcd34d":"#cbd5e1"):"#e2e8f0"),
+                background:payFilter===k?(k==="PAID"?"#dcfce7":k==="UNPAID"?"#fef3c7":"#f1f5f9"):"white",
+                color:payFilter===k?(k==="PAID"?"#166534":k==="UNPAID"?"#92400e":"#334155"):"#64748b"}}>
+              {lab}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Table */}
@@ -6001,7 +6186,10 @@ const LogisticsTabPanel=({logs=[],shopId,shop,onNewShipment,onView,onEdit,onDele
         <table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}>
           <thead>
             <tr>
-              {["Shipment ID","Supplier","Agent","Tracking","Amount","Status","Docs","Actions"].map(h=>(
+              <th style={{padding:"10px 8px 10px 16px",background:"#f8fafc",borderBottom:"1px solid #e2e8f0",width:34}}>
+                <input type="checkbox" checked={allTicked} disabled={selectable.length===0} onChange={toggleAll} title="Tick all unpaid shipments shown" style={{cursor:"pointer"}}/>
+              </th>
+              {["Shipment ID","Supplier","Agent","Tracking","Amount","Payment","Status","Docs","Actions"].map(h=>(
                 <th key={h} style={{padding:"10px 16px",fontSize:11,fontWeight:800,color:"#64748b",
                   textTransform:"uppercase",letterSpacing:"0.05em",background:"#f8fafc",
                   borderBottom:"1px solid #e2e8f0",whiteSpace:"nowrap",
@@ -6011,14 +6199,15 @@ const LogisticsTabPanel=({logs=[],shopId,shop,onNewShipment,onView,onEdit,onDele
           </thead>
           <tbody>
             {filtered.length===0?(
-              <tr><td colSpan={8} style={{padding:"60px 20px",textAlign:"center",color:"#94a3b8"}}>
+              <tr><td colSpan={10} style={{padding:"60px 20px",textAlign:"center",color:"#94a3b8"}}>
                 <div style={{fontSize:36,marginBottom:10}}>🚚</div>
-                <p style={{margin:0,fontSize:14,fontWeight:600}}>{search||statusFilter!=="ALL"?"No shipments match":"No shipments yet"}</p>
+                <p style={{margin:0,fontSize:14,fontWeight:600}}>{(search||statusFilter!=="ALL"||payFilter!=="ALL")?"No shipments match":"No shipments yet"}</p>
                 <p style={{margin:"6px 0 0",fontSize:12}}>Click "+ New Shipment" to add one</p>
               </td></tr>
             ):filtered.map((l,i)=>{
               const sc=statusColor[l.status||"PENDING"]||{bg:"#f8fafc",color:"#64748b",border:"#e2e8f0"};
               const hasDocs=(l.documents||[]).length>0;
+              const pay=payOf[keyOf(l)];
               return(
                 <tr key={l.uuid||l.id}
                   style={{background:i%2===0?"white":"#fafafa",borderBottom:"1px solid #f1f5f9",
@@ -6026,6 +6215,10 @@ const LogisticsTabPanel=({logs=[],shopId,shop,onNewShipment,onView,onEdit,onDele
                   onMouseEnter={e=>e.currentTarget.style.background=shop.accent+"0d"}
                   onMouseLeave={e=>e.currentTarget.style.background=i%2===0?"white":"#fafafa"}
                   onClick={()=>onView(l)}>
+                  {/* Tick box (unpaid only) */}
+                  <td style={{padding:"12px 8px 12px 16px"}} onClick={e=>e.stopPropagation()}>
+                    {!pay&&<input type="checkbox" checked={!!sel[keyOf(l)]} onChange={()=>toggle(l)} style={{cursor:"pointer"}}/>}
+                  </td>
                   {/* Shipment ID */}
                   <td style={{padding:"12px 16px"}} onClick={e=>e.stopPropagation()}>
                     <span style={{fontFamily:"DM Mono,monospace",fontWeight:800,fontSize:12,color:shop.accent}}>
@@ -6048,6 +6241,17 @@ const LogisticsTabPanel=({logs=[],shopId,shop,onNewShipment,onView,onEdit,onDele
                   {/* Amount */}
                   <td style={{padding:"12px 16px",textAlign:"right",fontWeight:700,color:"#0f172a",whiteSpace:"nowrap"}}>
                     {fmtAmt(l.cost)}
+                  </td>
+                  {/* Payment */}
+                  <td style={{padding:"12px 16px"}} onClick={e=>e.stopPropagation()}>
+                    {pay?(
+                      <button onClick={()=>setViewPay(pay)} title="See everything this payment covered"
+                        style={{background:"#dcfce7",border:"1px solid #86efac",color:"#166534",borderRadius:999,padding:"3px 10px",fontSize:10,fontWeight:800,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>
+                        ✓ Paid · {pay.id}{pay.date?(" · "+_lgDate(pay.date)):""}
+                      </button>
+                    ):(
+                      <span style={{background:"#fef3c7",border:"1px solid #fcd34d",color:"#92400e",borderRadius:999,padding:"3px 10px",fontSize:10,fontWeight:800,whiteSpace:"nowrap"}}>Unpaid</span>
+                    )}
                   </td>
                   {/* Status */}
                   <td style={{padding:"12px 16px"}}>
@@ -6104,13 +6308,18 @@ const LogisticsTabPanel=({logs=[],shopId,shop,onNewShipment,onView,onEdit,onDele
       {/* Footer */}
       {filtered.length>0&&(
         <div style={{padding:"10px 20px",borderTop:"1px solid #f1f5f9",display:"flex",
-          justifyContent:"space-between",fontSize:12,color:"#64748b",background:"#f8fafc"}}>
+          justifyContent:"space-between",flexWrap:"wrap",gap:10,fontSize:12,color:"#64748b",background:"#f8fafc"}}>
           <span>{filtered.length} shipment{filtered.length!==1?"s":""}</span>
-          <span style={{fontWeight:700,color:"#0f172a"}}>
-            Total: {fmtAmt(filtered.reduce((a,l)=>a+(Number(l.cost)||0),0))}
+          <span style={{display:"flex",gap:18,flexWrap:"wrap"}}>
+            <span>Billed: <strong style={{color:"#0f172a"}}>{fmtAmt(billed)}</strong></span>
+            <span>Paid: <strong style={{color:"#166534"}}>{fmtAmt(paidAmt)}</strong></span>
+            <span>Outstanding: <strong style={{color:"#b45309"}}>{fmtAmt(billed-paidAmt)}</strong></span>
           </span>
         </div>
       )}
+
+      {payOpen&&selected.length>0&&<LogisticsPayModal shop={shop} items={selected} onClose={()=>setPayOpen(false)} onSave={savePay}/>}
+      {viewPay&&<LogisticsPayView shop={shop} pay={viewPay} logs={logs} onClose={()=>setViewPay(null)} onRemove={removePay}/>}
     </div>
   );
 };
@@ -8090,6 +8299,7 @@ const ShopDashboard=({shopId,onBack,user,onLogout,salesData,setSalesData,custome
   const [expCats,setExpCats]=useState([]);
   const [histData,setHistData]=useState([]);
   const [logData,setLogData]=useState([]);
+  const [logPays,setLogPays]=useState([]);   // payments made to couriers; one payment can cover many shipments
   const [markDeliveredSale,setMarkDeliveredSale]=useState(null);
   const [editPurchRow,setEditPurchRow]=useState(null);
   const [viewPurchRow,setViewPurchRow]=useState(null);
@@ -8357,6 +8567,7 @@ const ShopDashboard=({shopId,onBack,user,onLogout,salesData,setSalesData,custome
     dbLoadExpenseCategories(shopId).then(d=>{if(d)setExpCats(d);}).catch(()=>{});
     dbLoadHistoricalData(shopId).then(d=>{if(d)setHistData(d);}).catch(()=>{});
     dbLoadLogistics(shopId).then(d=>{if(d)setLogData(d);}).catch(()=>{});
+    loadLogisticsPayments(shopId).then(d=>setLogPays(d||[])).catch(()=>{});
   },[shopId]);
 
   // Prices an admin changed on the Price List tab sit on top of the built-in list — load them once so New Sale, Edit Sale and the checks use them.
@@ -10264,6 +10475,28 @@ return(
               logs={logs}
               shopId={shopId}
               shop={shop}
+              pays={logPays}
+              onSavePay={async(rec)=>{
+                try{
+                  const full={...rec,shopId,createdBy:user?.name||""};
+                  await addLogisticsPayment(full);
+                  setLogPays(prev=>[full,...prev]);
+                  return true;
+                }catch(err){
+                  console.error("Logistics payment save failed:",err);
+                  showAlert("Couldn't save this payment. If this is the first time, the logistics_payments table must be created in Supabase first (run logistics_payments.sql).\n\n"+(err&&err.message?err.message:""));
+                  return false;
+                }
+              }}
+              onDeletePay={async(p)=>{
+                try{
+                  await deleteLogisticsPayment(p.id,shopId);
+                  setLogPays(prev=>prev.filter(x=>x.id!==p.id));
+                }catch(err){
+                  console.error("Logistics payment delete failed:",err);
+                  showAlert("Couldn't remove this payment — please try again.");
+                }
+              }}
               onNewShipment={()=>setModal("new-shipment")}
               onView={(l)=>setViewLogRow(l)}
               onEdit={(l)=>setEditLogRow(l)}
