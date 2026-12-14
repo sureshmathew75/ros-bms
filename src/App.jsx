@@ -8931,14 +8931,16 @@ return(
         <nav style={{flex:1,padding:"10px 8px 6px",overflowY:"auto",overflowX:"hidden",scrollbarWidth:"none"}}>
           {/* group labels */}
           {[
-            {label:"MAIN",       ids:["dashboard","factoryqueue"]},
-            {label:"SALES",      ids:["sales","customers","pricelist","returns","dispatch","daybook","memos"]},
-            {label:"PURCHASES",  ids:["purchases","suppliers","logistics","agents"]},
-            {label:"OPERATIONS", ids:["attendance","payroll","pettycash","inventory","weeklyroutine"]},
-            {label:"EXPENSES",   ids:["expenses"]},
-            {label:"INSIGHTS",   ids:["documents","analytics","reports"]},
+            {label:"HOME",       ids:["dashboard"]},
+            {label:"MONEY IN",   ids:["returns","sales"]},
+            {label:"MONEY OUT",  ids:["expenses","logistics","pettycash","purchases"]},
+            {label:"DOCS, PRICE LIST & STOCK", ids:["documents","pricelist","inventory"]},
+            {label:"ACTIVITIES", ids:["daybook","dispatch","factoryqueue","memos","weeklyroutine"]},
+            {label:"HR",         ids:["attendance","payroll"]},
+            {label:"DATABASES",  ids:["agents","customers","suppliers"]},
+            {label:"INSIGHTS",   ids:["analytics","reports"]},
           ].map(group=>{
-            const groupItems=NAV.filter(n=>group.ids.includes(n.id));
+            const groupItems=group.ids.map(id=>NAV.find(n=>n.id===id)).filter(Boolean);
             if(groupItems.length===0)return null;
             return(
               <div key={group.label} style={{marginBottom:6}}>
