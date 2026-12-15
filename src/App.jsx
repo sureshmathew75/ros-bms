@@ -4769,9 +4769,49 @@ Thank you for your cooperation.`,
                 if(!ok)showAlert("Couldn't save — please check your connection and try again.");
               };
 
+              // Admin only: undo a Refunded / Exchanged / Refund-Exchange mark and put the case back to the previous stage (Received).
+              // The sale's status goes back to "Return received" and this case's refund is taken off the sale again.
+              const handleReopen=async()=>{
+                const label=(RETURN_STATUS_STYLE[ret.status]||{}).label||ret.status;
+                const wasVoucher=ret.resolution==="voucher";
+                const exchanged=(ret.status==="EXCHANGED"||ret.status==="EXCHANGE_REFUND");
+                const itemChanged=exchanged&&/Exchanged to /i.test(ret.staffNotes||"");
+                const keepRefund=ret.status==="EXCHANGE_REFUND";   // that refund was recorded before the case closed, so it stays on the card
+                const sale=ret.saleId?allSales.find(x=>x.id===ret.saleId):null;
+                const msg="Move this card back to Received?\n\nThe \""+label+"\" mark is removed and the case is open again, so it can be marked correctly."
+                  +(ret.saleId?("\n\nSale "+ret.saleId+" goes back to \"Return received\""+((Number(ret.refundAmount)||0)>0?(" and this case's refund of "+shop.symbol+Number(ret.refundAmount).toLocaleString()+" is taken off the sale."):".")):"")
+                  +(itemChanged?"\n\nNote: the sale's item was changed when the exchange was marked. That is NOT changed back automatically — check it in Edit Sale.":"")
+                  +(wasVoucher?"\n\nNote: a gift voucher was issued for this case. It stays active — cancel it in the Gift Vouchers tab if it should not be used.":"")
+                  +"\n\nAny WhatsApp message already sent to the customer cannot be taken back.";
+                if(!(await showConfirm(msg)))return;
+                const todayR=new Date().toISOString().slice(0,10);
+                const updated={...ret,status:"RETURN_RECEIVED",
+                  exchangeDate:"",exchangeTrackingNo:"",
+                  ...(keepRefund?{}:{refundDate:"",refundAmount:0}),
+                  staffNotes:[ret.staffNotes,"Reopened by "+((user&&user.name)||"admin")+" on "+todayR+" (was "+label+")"].filter(Boolean).join(" | ")};
+                const ok=await dbSaveReturn(updated);
+                if(!ok){showAlert("Couldn't save this — please check your connection and try again. Nothing was changed.");return;}
+                if(onSyncSaleStatus&&ret.saleId&&sale){
+                  const back=Math.max(0,(Number(sale.refundAmt)||0)-(Number(ret.refundAmount)||0));
+                  await onSyncSaleStatus(ret.saleId,"RETRN RCVD",{refundAmt:back,...(sale.adjType==="Return Refund"?{adjType:""}:{})});
+                }
+                setReturns(prev=>prev.map(x=>x.id===ret.id?updated:x));
+              };
+
               // Determine next action button
               const nextAction=()=>{
-                if(isClosed) return <span style={{fontSize:11,color:"#94a3b8"}}>✅ Closed</span>;
+                if(isClosed) return(
+                  <div style={{display:"flex",flexDirection:"column",alignItems:"flex-start",gap:4}}>
+                    <span style={{fontSize:11,color:"#94a3b8"}}>✅ Closed</span>
+                    {user&&user.role!=="staff"&&(
+                      <button onClick={e=>{e.stopPropagation();handleReopen();}}
+                        title="Undo this Refunded / Exchanged mark and move the card back to Received"
+                        style={{padding:"3px 9px",borderRadius:7,border:"1px solid #fcd34d",background:"#fffbeb",color:"#92400e",fontSize:10,fontWeight:800,cursor:"pointer",whiteSpace:"nowrap",fontFamily:"inherit"}}>
+                        ↩ Undo — back to Received
+                      </button>
+                    )}
+                  </div>
+                );
                 if(ret.status==="RETURN_APPROVED") return(
                   <button onClick={e=>{e.stopPropagation();
                     openWA(ret.phone,RETURN_APPROVAL_MESSAGE(ret.id,ret.customer,"v1"));
