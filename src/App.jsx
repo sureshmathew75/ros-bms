@@ -4792,7 +4792,7 @@ Thank you for your cooperation.`,
                 const ok=await dbSaveReturn(updated);
                 if(!ok){showAlert("Couldn't save this — please check your connection and try again. Nothing was changed.");return;}
                 if(onSyncSaleStatus&&ret.saleId&&sale){
-                  const back=Math.max(0,(Number(sale.refundAmt)||0)-(Number(ret.refundAmount)||0));
+                  const back=sale.adjType==="Return Refund"?0:Math.max(0,(Number(sale.refundAmt)||0)-(Number(ret.refundAmount)||0));
                   await onSyncSaleStatus(ret.saleId,"RETRN RCVD",{refundAmt:back,...(sale.adjType==="Return Refund"?{adjType:""}:{})});
                 }
                 setReturns(prev=>prev.map(x=>x.id===ret.id?updated:x));
@@ -19498,7 +19498,7 @@ const EditSaleForm=({shopId,shop,sale,onSave,onClose,customers=[],allSales=[],is
         </>
       )}
 
-      {isRefunded&&(
+      {(isRefunded||Number(form.refundAmt)>0)&&(
         <>
           <Divider title="Refund"/>
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:16,background:"#f5f3ff",borderRadius:12,padding:"14px",border:"1px solid #ddd6fe"}}>
