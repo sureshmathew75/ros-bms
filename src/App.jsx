@@ -244,6 +244,8 @@ const STATUS_ROW_BG={
 // ROS India accounts that receive money other than the shop till. Staff must
 // record Payment Method + Paid By for every one of these.
 const INDIA_ACCT_PAYS=["SIB","SIB 2780","HDFC","FEDERAL BANK","PAYPAL INDIA"];
+// Default "how was it paid" for ROS India bank accounts: SIB 2780 is UPI, every other bank account is a Bank Transfer (staff can still change it).
+const defaultPayMethod=(pay)=>pay==="SIB 2780"?"UPI":(["SIB","HDFC","FEDERAL BANK"].includes(pay)?"Bank Transfer":"");
 const Badge=({l})=>{
   const b=BSTYLE[l]||{bg:"#f1f5f9",c:"#475569",b:"#e2e8f0"};
   return <span style={{display:"inline-flex",alignItems:"center",padding:"2px 10px",borderRadius:999,fontSize:11,fontWeight:700,background:b.bg,color:b.c,border:"1px solid "+b.b}}>{l}</span>;
@@ -19391,7 +19393,7 @@ const EditSaleForm=({shopId,shop,sale,onSave,onClose,customers=[],allSales=[],is
       <div style={{display:"grid",gridTemplateColumns:(form.payBy==="SHOP"||form.payBy==="SHOPIFY")?"1fr 1fr":"1fr",gap:12,marginBottom:16}}>
         <div><label style={lbl}>Payment To</label>
           {shopId==="ros-india"
-            ? <BankPicker innerRef={el=>{rosieFieldRefs.current.payBy=el;}} value={PAY_OPTS.includes(form.payBy)?form.payBy:"SHOP"} options={PAY_OPTS} onChange={v=>set("payBy",v)} />
+            ? <BankPicker innerRef={el=>{rosieFieldRefs.current.payBy=el;}} value={PAY_OPTS.includes(form.payBy)?form.payBy:"SHOP"} options={PAY_OPTS} onChange={v=>{const _d=defaultPayMethod(v);const _pm=String(form.paymentMethod||"").trim();set("payBy",v);if(_d&&(!_pm||form.paymentMethod===defaultPayMethod(form.payBy)))set("paymentMethod",_d);}} />
             : <select ref={el=>{rosieFieldRefs.current.payBy=el;}} value={PAY_OPTS.includes(form.payBy)?form.payBy:"SHOP"} onChange={e=>set("payBy",e.target.value)} style={inp}>
                 {PAY_OPTS.map(o=><option key={o}>{o}</option>)}
               </select>}</div>
@@ -20930,7 +20932,7 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
     payBy:       _c?(_c.pay||defaultPay):(receiving?(receiving.pay||defaultPay):defaultPay),
     shopInvoiceNo: _c?(_c.shopInvoiceNo||""):"",
     paidBy:      _c?(_c.paidBy||""):"",
-    paymentMethod: _c?(_c.paymentMethod||""):"",
+    paymentMethod: _c?(_c.paymentMethod||""):(receiving?defaultPayMethod(receiving.pay||defaultPay):(shopId==="ros-india"?defaultPayMethod(defaultPay):"")),
     trackingNo:  "",
     dispatchFrom: _c?(_c.dispatchFrom||(shopId==="ros-india" ? "India-Unit1" : "")):((receiving&&receiving.dispatchFrom)?receiving.dispatchFrom:(shopId==="ros-india" ? "India-Unit1" : "")),
     status:      _c?String(_c.ful||_c.status||"PENDING").toUpperCase():((receiving&&["PENDING","FULFILLED"].includes(String(receiving.ful||receiving.status||"").toUpperCase()))?String(receiving.ful||receiving.status).toUpperCase():"PENDING"),
@@ -21381,7 +21383,7 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
         <div style={{marginBottom:16}}>
           <label style={lbl}>Payment to</label>
           {shopId==="ros-india"
-            ? <BankPicker value={form.payBy} options={PAY_OPTIONS} onChange={v=>set("payBy",v)} />
+            ? <BankPicker value={form.payBy} options={PAY_OPTIONS} onChange={v=>{const _d=defaultPayMethod(v);const _pm=String(form.paymentMethod||"").trim();set("payBy",v);if(_d&&(!_pm||form.paymentMethod===defaultPayMethod(form.payBy)))set("paymentMethod",_d);}} />
             : <select value={form.payBy} onChange={e=>set("payBy",e.target.value)} style={inp}>{PAY_OPTIONS.map(o=><option key={o}>{o}</option>)}</select>}
         </div>
         {(form.payBy==="SHOP"||form.payBy==="SHOPIFY")&&(<div style={{marginBottom:16}}><label style={lbl}>{form.payBy==="SHOPIFY"?"Shopify Order No.":"Shop Invoice No."}</label><input value={form.shopInvoiceNo} onChange={e=>set("shopInvoiceNo",e.target.value)} style={inp} onFocus={fo} onBlur={bl}/></div>)}
@@ -21590,7 +21592,7 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
               <p style={{margin:"0 0 8px",fontSize:10,fontWeight:800,color:shop.accent,textTransform:"uppercase",letterSpacing:"0.07em"}}>🚚 Payment & Delivery</p>
               <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:7,marginBottom:7}}>
                 <div style={{...(shopId==="ros-india"?{gridColumn:"1 / -1"}:{}),...(_c?{pointerEvents:"none",opacity:0.6}:{})}}><label style={lbl}>Payment To</label>{shopId==="ros-india"
-                  ? <BankPicker innerRef={el=>{rosieFieldRefs.current.payBy=el;}} value={form.payBy} options={PAY_OPTIONS} onChange={v=>set("payBy",v)} />
+                  ? <BankPicker innerRef={el=>{rosieFieldRefs.current.payBy=el;}} value={form.payBy} options={PAY_OPTIONS} onChange={v=>{const _d=defaultPayMethod(v);const _pm=String(form.paymentMethod||"").trim();set("payBy",v);if(_d&&(!_pm||form.paymentMethod===defaultPayMethod(form.payBy)))set("paymentMethod",_d);}} />
                   : <select ref={el=>{rosieFieldRefs.current.payBy=el;}} value={form.payBy} onChange={e=>set("payBy",e.target.value)} style={inp}>{PAY_OPTIONS.map(o=><option key={o}>{o}</option>)}</select>}</div>
                 {(form.payBy==="SHOP"||form.payBy==="SHOPIFY") ? (
                   <div><label style={lbl}>{form.payBy==="SHOPIFY"?"Shopify Order No.":"Shop Invoice No."}</label><input value={form.shopInvoiceNo} onChange={e=>set("shopInvoiceNo",e.target.value)} placeholder="e.g. 4666" style={{...inp,fontFamily:"DM Mono,monospace"}} onFocus={fo} onBlur={bl}/></div>
