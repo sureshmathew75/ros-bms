@@ -1786,7 +1786,7 @@ ${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
                     onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
                     <input type="checkbox" checked={showCol(col)} onChange={()=>toggleCol(col)}
                       style={{width:14,height:14,cursor:"pointer",accentColor:accent}}/>
-                    {col}
+                    {col === "Payment" ? "Payment (under Date)" : col}
                   </label>
                 ))}
                 <button onClick={()=>setShowColMenu(false)}
@@ -2269,7 +2269,7 @@ ${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
           <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: "0 10px", minWidth: 720 }}>
             <thead>
               <tr style={{ background: "transparent" }}>
-                {["Invoice", "Date", "Customer", "Item", "Amount", ...(isIndiaShop ? ["Verified"] : []), "Refund", "Payment", "Status", "Tags",
+                {["Invoice", "Date", "Customer", "Item", "Amount", ...(isIndiaShop ? ["Verified"] : []), "Refund", "Status", "Tags",
                   ...(isIndiaShop&&!isStaff ? ["Pur. Amount"] : []),
                   ...(isIndiaShop&&user?.role==="superadmin" ? ["P/L"] : []),
                   "Tracking", "Delivered", "Informed", "From", "Actions"]
@@ -2561,10 +2561,76 @@ ${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
                     </td>
                     )}
                     {showCol("Date")&&(
-                    <td style={{ padding: "12px 16px" }}>
+                    <td style={{ padding: "12px 16px", minWidth: 118 }}>{/* payUnderDate */}
                       <span style={{ fontSize: 12, color: "#64748b", whiteSpace: "nowrap" }}>
                         {fmtDateForSale(s)}
                       </span>
+                      {showCol("Payment") && (
+                        <div style={{ marginTop: 6 }} onClick={e => e.stopPropagation()}>
+                      {editPayId === s.id ? (isIndiaShop ? (
+                        <BankMenu
+                          value={payBucket(s)}
+                          options={["SHOP", "SIB", "SIB 2780", "HDFC", "FEDERAL BANK", "PAYPAL INDIA"]}
+                          onClose={() => setEditPayId(null)}
+                          onPick={newPay => {
+                            const currentVal = payBucket(s);
+                            setEditPayId(null);
+                            if (newPay !== currentVal && onInlineEdit) onInlineEdit(s.id, { pay: newPay });
+                          }}
+                        />
+                      ) : (
+                        <select
+                          autoFocus
+                          value={isIndiaShop ? payBucket(s) : (isBankPay(s) ? "BANK" : "SHOP")}
+                          onChange={e => {
+                            const newPay = e.target.value;
+                            const currentVal = isIndiaShop ? payBucket(s) : (isBankPay(s) ? "BANK" : "SHOP");
+                            setEditPayId(null);
+                            if (newPay !== currentVal && onInlineEdit) {
+                              onInlineEdit(s.id, { pay: newPay });
+                            }
+                          }}
+                          onBlur={() => setEditPayId(null)}
+                          style={{ padding: "5px 8px", borderRadius: 8, border: "1.5px solid #7dd3fc",
+                            fontSize: 12, fontFamily: "inherit", outline: "none", cursor: "pointer",
+                            background: "white", minWidth: 110 }}>
+                          <option value="SHOP">🛍️ {isIndiaShop ? "Shop" : "Shopify"}</option>
+                          <option value={isIndiaShop ? "SIB" : "BANK"}>🏦 {isIndiaShop ? "SIB" : "Bank"}</option>
+                          {isIndiaShop && <option value="HDFC">🏦 HDFC</option>}
+                          {isIndiaShop && <option value="FEDERAL BANK">🏦 Federal Bank</option>}
+                          {isIndiaShop && <option value="PAYPAL INDIA">💳 PayPal India</option>}
+                        </select>
+                      )) : (
+                        <div
+                          onClick={() => onInlineEdit && setEditPayId(s.id)}
+                          title={onInlineEdit ? "Click to change which account received it" : undefined}
+                          style={{ cursor: onInlineEdit ? "pointer" : "default", display: "inline-flex", flexDirection: "column", alignItems: "flex-start", gap: 2 }}>
+                          <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                            {isIndiaShop
+                              ? <BankBadge pay={s.pay} fallback={<Badge l={(s.pay==="BANK"||s.pay==="SIB")?"SIB":(s.pay||"SHOP")} />} />
+                              : <Badge l={s.pay||"SHOP"} />}
+                            {onInlineEdit && <span style={{ fontSize: 9, color: "#94a3b8" }}>▼</span>}
+                          </div>
+                          {(s.pay === "SHOP" || s.pay === "SHOPIFY" || !s.pay) && s.shopInvoiceNo && (
+                            <div style={{
+                              fontSize: 10, fontFamily: "DM Mono,monospace",
+                              color: "#64748b", whiteSpace: "nowrap",
+                            }}>
+                              {s.shopInvoiceNo}
+                            </div>
+                          )}
+                          {isIndiaShop && isBankPay(s) && s.paymentMethod && String(s.paymentMethod).trim() !== "" && (
+                            <div style={{
+                              fontSize: 10, color: "#64748b", whiteSpace: "nowrap",
+                              maxWidth: 120, overflow: "hidden", textOverflow: "ellipsis",
+                            }}>
+                              {s.paymentMethod}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                        </div>
+                      )}
                     </td>
                     )}
                     {/* Customer */}
@@ -2583,6 +2649,7 @@ ${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
                       {s.paidBy && String(s.paidBy).trim() !== "" && (
                         <div style={{ fontSize: 10, color: "#b6c0cd", marginTop: 1 }}>{s.paidBy}</div>
                       )}
+                      <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "0 5px" }}>
                       {isInstalment && instGroup.length > 1 && (
                         <div
                           onClick={(e) => {
@@ -2612,7 +2679,7 @@ ${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
                             background: instColor, color: "white", cursor: "pointer",
                             boxShadow: `0 1px 3px ${instColor}66`,
                           }}>
-                          ⏳ Awaiting Balance
+                          ⏳ Balance
                         </div>
                       )}
                       {isInstalment && instGroup.length === 1 && instType === "final" && (
@@ -2633,11 +2700,11 @@ ${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
                           onClick={(e) => { e.stopPropagation(); onReceivePayment(s); }}
                           title="Record the next payment for this order"
                           style={{
-                            marginTop: 4, marginLeft: 6, display: "inline-flex", alignItems: "center", gap: 4,
-                            fontSize: 10, fontWeight: 800, padding: "2px 9px", borderRadius: 999,
-                            background: "white", color: "#047857", border: "1px solid #6ee7b7", cursor: "pointer",
+                            marginTop: 4, display: "inline-flex", alignItems: "center", justifyContent: "center",
+                            width: 20, height: 20, fontSize: 14, fontWeight: 900, lineHeight: 1, borderRadius: "50%",
+                            background: "white", color: "#047857", border: "1.5px solid #6ee7b7", cursor: "pointer",
                           }}>
-                          ➕ Receive payment
+                          +
                         </div>
                       )}
                       {user?.id==="suresh" && (
@@ -2652,6 +2719,7 @@ ${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
                           🔗+ Link
                         </div>
                       )}
+                      </div>
                     </td>
                     )}
                     {/* Item */}
@@ -2947,72 +3015,6 @@ ${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
                       )}
                     </td>
 
-                    )}
-                    {showCol("Payment")&&(
-                    <td style={{ padding: "12px 16px", textAlign: "right" }} onClick={e => e.stopPropagation()}>
-                      {editPayId === s.id ? (isIndiaShop ? (
-                        <BankMenu
-                          value={payBucket(s)}
-                          options={["SHOP", "SIB", "SIB 2780", "HDFC", "FEDERAL BANK", "PAYPAL INDIA"]}
-                          onClose={() => setEditPayId(null)}
-                          onPick={newPay => {
-                            const currentVal = payBucket(s);
-                            setEditPayId(null);
-                            if (newPay !== currentVal && onInlineEdit) onInlineEdit(s.id, { pay: newPay });
-                          }}
-                        />
-                      ) : (
-                        <select
-                          autoFocus
-                          value={isIndiaShop ? payBucket(s) : (isBankPay(s) ? "BANK" : "SHOP")}
-                          onChange={e => {
-                            const newPay = e.target.value;
-                            const currentVal = isIndiaShop ? payBucket(s) : (isBankPay(s) ? "BANK" : "SHOP");
-                            setEditPayId(null);
-                            if (newPay !== currentVal && onInlineEdit) {
-                              onInlineEdit(s.id, { pay: newPay });
-                            }
-                          }}
-                          onBlur={() => setEditPayId(null)}
-                          style={{ padding: "5px 8px", borderRadius: 8, border: "1.5px solid #7dd3fc",
-                            fontSize: 12, fontFamily: "inherit", outline: "none", cursor: "pointer",
-                            background: "white", minWidth: 110 }}>
-                          <option value="SHOP">🛍️ {isIndiaShop ? "Shop" : "Shopify"}</option>
-                          <option value={isIndiaShop ? "SIB" : "BANK"}>🏦 {isIndiaShop ? "SIB" : "Bank"}</option>
-                          {isIndiaShop && <option value="HDFC">🏦 HDFC</option>}
-                          {isIndiaShop && <option value="FEDERAL BANK">🏦 Federal Bank</option>}
-                          {isIndiaShop && <option value="PAYPAL INDIA">💳 PayPal India</option>}
-                        </select>
-                      )) : (
-                        <div
-                          onClick={() => onInlineEdit && setEditPayId(s.id)}
-                          title={onInlineEdit ? "Click to change which account received it" : undefined}
-                          style={{ cursor: onInlineEdit ? "pointer" : "default", display: "inline-flex", flexDirection: "column", alignItems: "flex-end", gap: 2 }}>
-                          <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                            {isIndiaShop
-                              ? <BankBadge pay={s.pay} fallback={<Badge l={(s.pay==="BANK"||s.pay==="SIB")?"SIB":(s.pay||"SHOP")} />} />
-                              : <Badge l={s.pay||"SHOP"} />}
-                            {onInlineEdit && <span style={{ fontSize: 9, color: "#94a3b8" }}>▼</span>}
-                          </div>
-                          {(s.pay === "SHOP" || s.pay === "SHOPIFY" || !s.pay) && s.shopInvoiceNo && (
-                            <div style={{
-                              fontSize: 10, fontFamily: "DM Mono,monospace",
-                              color: "#64748b", whiteSpace: "nowrap",
-                            }}>
-                              {s.shopInvoiceNo}
-                            </div>
-                          )}
-                          {isIndiaShop && isBankPay(s) && s.paymentMethod && String(s.paymentMethod).trim() !== "" && (
-                            <div style={{
-                              fontSize: 10, color: "#64748b", whiteSpace: "nowrap",
-                              maxWidth: 120, overflow: "hidden", textOverflow: "ellipsis",
-                            }}>
-                              {s.paymentMethod}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </td>
                     )}
                     {/* Status — inline editable dropdown, plus the Ready-to-Ship /
                         Despatched chip (moved here from the Customer cell — it's a
