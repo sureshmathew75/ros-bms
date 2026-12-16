@@ -2626,7 +2626,8 @@ ${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
                           ⚠️ No advance found
                         </div>
                       )}
-                      {onReceivePayment && isInstalment && !hasFinalPayment && !isActuallyFullyPaid &&
+                      {onReceivePayment && isInstalment && !instGroup.some(x => instalmentTagType(x) === "final") &&
+                        !(() => { const a = instGroup.find(x => instalmentTagType(x) === "advance"); const e = Number(a?.expectedTotal) || 0; return e > 0 && e - instGroup.reduce((t, x) => t + (Number(x.amount) || 0), 0) <= 0; })() &&
                         (instGroup.reduce((m, x) => (String(x.date || "") >= String(m.date || "") ? x : m), instGroup[0]) || {}).id === s.id && (
                         <div
                           onClick={(e) => { e.stopPropagation(); onReceivePayment(s); }}
