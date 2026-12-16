@@ -21341,9 +21341,10 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
     const tile=(label,val,col,bg)=>(<div style={{flex:1,minWidth:92,padding:"9px 11px",borderRadius:10,background:bg,border:"1px solid "+col+"33"}}><div style={{fontSize:9.5,fontWeight:800,color:col,textTransform:"uppercase",letterSpacing:"0.06em"}}>{label}</div><div style={{fontSize:16,fontWeight:900,color:"#0f172a",fontFamily:"DM Mono,monospace",marginTop:2}}>{val}</div></div>);
     const typeBtn=(k,label)=>{const on=payType===k;return(<button type="button" onClick={()=>setRecvType(k)} style={{flex:1,padding:"9px 6px",borderRadius:9,cursor:"pointer",fontFamily:"inherit",fontSize:12,fontWeight:on?800:600,border:"1.5px solid "+(on?(k==="FINAL"?"#ec4899":"#f97316"):"#e2e8f0"),background:on?(k==="FINAL"?"#fdf2f8":"#fff7ed"):"white",color:on?(k==="FINAL"?"#be185d":"#c2410c"):"#64748b"}}>{label}{on&&!recvType&&amt>0?" ✓":""}</button>);};
     return(
-      <div style={{fontFamily:"DM Sans,sans-serif"}}>
-        <div style={{padding:"13px 14px",borderRadius:12,background:"#f8fafc",border:"1px solid #e2e8f0",marginBottom:12}}>
-          <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:10}}>
+      <div style={{fontFamily:"DM Sans,sans-serif",display:"flex",flexDirection:"column",height:"100%"}}>
+        <div style={{flex:1,overflowY:"auto",padding:"20px 24px 8px"}}>
+        <div style={{padding:"14px 16px",borderRadius:12,background:"#f8fafc",border:"1px solid #e2e8f0",marginBottom:12}}>
+          <div style={{display:"flex",alignItems:"center",gap:14,marginBottom:16}}>
             <div style={{width:36,height:36,borderRadius:10,background:shop.sb,display:"flex",alignItems:"center",justifyContent:"center",color:"white",fontWeight:800,fontSize:15,flexShrink:0}}>{String(form.customer||"?").charAt(0).toUpperCase()}</div>
             <div style={{minWidth:0,flex:1}}>
               <div style={{fontWeight:800,fontSize:14,color:"#0f172a",textTransform:"uppercase",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{form.customer}</div>
@@ -21362,7 +21363,7 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
           )}
         </div>
 
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:10}}>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:14,marginBottom:16}}>
           <div><label style={lbl}>Date</label><input type="date" value={form.date} onChange={e=>set("date",e.target.value)} style={inp} onFocus={fo} onBlur={bl}/></div>
           <div>
             <label style={lbl}>Amount received ({shop.symbol}) <span style={{color:"#dc2626"}}>*</span></label>
@@ -21371,21 +21372,21 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
           </div>
         </div>
 
-        <div style={{marginBottom:10}}>
+        <div style={{marginBottom:16}}>
           <label style={lbl}>This payment is</label>
           <div style={{display:"flex",gap:8}}>{typeBtn("PART","🔄 Part payment")}{typeBtn("FINAL","🏁 Final payment")}</div>
           {amt>0&&after!=null&&(<div style={{marginTop:6,fontSize:11.5,fontWeight:700,color:after>0.5?"#b45309":"#15803d"}}>{after>0.5?"Balance after this payment: "+money(after):"✅ This completes the order — nothing left to pay."}{recvType?"":" (chosen automatically)"}</div>)}
         </div>
 
-        <div style={{marginBottom:10}}>
+        <div style={{marginBottom:16}}>
           <label style={lbl}>Payment to</label>
           {shopId==="ros-india"
             ? <BankPicker value={form.payBy} options={PAY_OPTIONS} onChange={v=>set("payBy",v)} />
             : <select value={form.payBy} onChange={e=>set("payBy",e.target.value)} style={inp}>{PAY_OPTIONS.map(o=><option key={o}>{o}</option>)}</select>}
         </div>
-        {(form.payBy==="SHOP"||form.payBy==="SHOPIFY")&&(<div style={{marginBottom:10}}><label style={lbl}>{form.payBy==="SHOPIFY"?"Shopify Order No.":"Shop Invoice No."}</label><input value={form.shopInvoiceNo} onChange={e=>set("shopInvoiceNo",e.target.value)} style={inp} onFocus={fo} onBlur={bl}/></div>)}
+        {(form.payBy==="SHOP"||form.payBy==="SHOPIFY")&&(<div style={{marginBottom:16}}><label style={lbl}>{form.payBy==="SHOPIFY"?"Shopify Order No.":"Shop Invoice No."}</label><input value={form.shopInvoiceNo} onChange={e=>set("shopInvoiceNo",e.target.value)} style={inp} onFocus={fo} onBlur={bl}/></div>)}
         {needAcct&&(
-          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:10}}>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:14,marginBottom:16}}>
             <div>
               <label style={lbl}>Payment Method <span style={{color:"#dc2626"}}>*</span></label>
               <select value={PAYMENT_METHOD_PRESETS.includes(form.paymentMethod)?form.paymentMethod:(form.paymentMethod?"OTHER":"")} onChange={e=>set("paymentMethod",e.target.value==="OTHER"?" ":e.target.value)} style={inp}>
@@ -21399,13 +21400,14 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
           </div>
         )}
         {!String(form.destinationCountry||"").trim()&&(
-          <div style={{marginBottom:10}}>
+          <div style={{marginBottom:16}}>
             <DestinationCountryField value={form.destinationCountry} onChange={v=>set("destinationCountry",v)} sales={sales} lbl={lbl} inp={inp} fo={fo} bl={bl} accent={shop.accent} invalid/>
           </div>
         )}
-        <div style={{marginBottom:14}}><label style={lbl}>Remarks (optional)</label><input value={form.remarks} onChange={e=>set("remarks",e.target.value)} placeholder="Notes…" style={inp} onFocus={fo} onBlur={bl}/></div>
+        <div style={{marginBottom:12}}><label style={lbl}>Remarks (optional)</label><input value={form.remarks} onChange={e=>set("remarks",e.target.value)} placeholder="Notes…" style={inp} onFocus={fo} onBlur={bl}/></div>
+        </div>
 
-        <div style={{display:"flex",gap:10}}>
+        <div style={{flexShrink:0,display:"flex",gap:10,padding:"14px 24px 18px",borderTop:"1px solid #f1f5f9",background:"white"}}>
           <button type="button" onClick={onClose} style={{flex:1,padding:"11px 0",borderRadius:10,border:"1px solid #e2e8f0",background:"white",color:"#374151",fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit"}}>Cancel</button>
           <button type="button" onClick={doSave} disabled={recvBusy} style={{flex:2,padding:"11px 0",borderRadius:10,border:"none",background:shop.accent,color:"white",fontWeight:800,fontSize:13,cursor:recvBusy?"not-allowed":"pointer",fontFamily:"inherit",opacity:recvBusy?0.6:1,boxShadow:"0 4px 14px "+shop.accent+"44"}}>💾 Record payment</button>
         </div>
