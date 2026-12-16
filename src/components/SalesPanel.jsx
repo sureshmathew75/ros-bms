@@ -542,6 +542,7 @@ export default function SalesPanel({
   sales,
   salesPeriod,
   setEditRow,
+  onReceivePayment,
   setInvoiceRow,
   setModal,
   setExportRows,
@@ -2625,6 +2626,19 @@ ${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
                           ⚠️ No advance found
                         </div>
                       )}
+                      {onReceivePayment && isInstalment && !hasFinalPayment && !isActuallyFullyPaid &&
+                        (instGroup.reduce((m, x) => (String(x.date || "") >= String(m.date || "") ? x : m), instGroup[0]) || {}).id === s.id && (
+                        <div
+                          onClick={(e) => { e.stopPropagation(); onReceivePayment(s); }}
+                          title="Record the next payment for this order"
+                          style={{
+                            marginTop: 4, marginLeft: 6, display: "inline-flex", alignItems: "center", gap: 4,
+                            fontSize: 10, fontWeight: 800, padding: "2px 9px", borderRadius: 999,
+                            background: "white", color: "#047857", border: "1px solid #6ee7b7", cursor: "pointer",
+                          }}>
+                          ➕ Receive payment
+                        </div>
+                      )}
                       {user?.id==="suresh" && (
                         <div
                           onClick={(e) => { e.stopPropagation(); setManualLinkSale(s); setManualLinkQuery(""); }}
@@ -4176,6 +4190,26 @@ Thank you for your cooperation and for shopping with ${signOff}.`;
                 );
               })}
             </div>
+            {onReceivePayment && (() => {
+              const g = linkedGroupView;
+              if (g.some(x => instalmentTagType(x) === "final")) return null;
+              const adv = g.find(x => instalmentTagType(x) === "advance");
+              const exp = Number(adv?.expectedTotal) || 0;
+              const bal = exp > 0 ? exp - g.reduce((a, x) => a + (Number(x.amount) || 0), 0) : null;
+              if (bal !== null && bal <= 0) return null;
+              const latest = g.reduce((m, x) => (String(x.date || "") >= String(m.date || "") ? x : m), g[0]);
+              return (
+                <button
+                  onClick={() => { setLinkedGroupView(null); onReceivePayment(latest); }}
+                  style={{
+                    marginTop: 14, width: "100%", padding: "11px 0", borderRadius: 10, border: "none", cursor: "pointer",
+                    background: "#059669", color: "white", fontWeight: 800, fontSize: 13, fontFamily: "inherit",
+                    boxShadow: "0 4px 14px #05966944",
+                  }}>
+                  ➕ Receive next payment{bal !== null && fmt ? " · Balance " + fmt(shopId, bal) : ""}
+                </button>
+              );
+            })()}
             <div style={{
               display: "flex", justifyContent: "space-between", alignItems: "center",
               marginTop: 14, paddingTop: 14, borderTop: "1px solid #f1f5f9",

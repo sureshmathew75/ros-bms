@@ -10467,6 +10467,7 @@ return(
                 sales={sales}
                 salesPeriod={salesPeriod}
                 setEditRow={setEditRow}
+                onReceivePayment={(sale)=>{setEditRow(sale);setModal("receive-payment");}}
                 setInvoiceRow={setInvoiceRow}
                 setModal={setModal}
                 setOpenMenu={setOpenMenu}
@@ -11141,6 +11142,20 @@ return(
               const updated={...(shopItems||{}),[shopId]:current.filter(i=>i!==item)};
               setShopItems(updated); dbDeleteShopItem(shopId,item);
             }}
+          />
+        </Modal>
+      )}
+      {modal==="receive-payment"&&editRow&&(
+        <Modal title="💰 Receive payment" onClose={()=>{setModal(null);setEditRow(null);}} accent={shop.accent}>
+          <NewSaleForm
+            shopId={shopId} shop={shop} receiving={editRow}
+            isSuperadmin={user?.role==="superadmin"}
+            canDiscount={user?.role==="superadmin"||user?.role==="admin"}
+            onSave={addSale} onClose={()=>{setModal(null);setEditRow(null);}}
+            lastInvoiceNum={0}
+            customers={customers}
+            sales={sales}
+            shopItems={(shopItems||{})[shopId]||[]}
           />
         </Modal>
       )}
@@ -20844,7 +20859,7 @@ const AddTabInput=({onAdd,accent})=>{
   );
 };
 
-const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAddShopItem,onDeleteShopItem,customers=[],sales=[],isSuperadmin=false,canDiscount=false,onAdjustExpected,completing=null,onComplete})=>{
+const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAddShopItem,onDeleteShopItem,customers=[],sales=[],isSuperadmin=false,canDiscount=false,onAdjustExpected,completing=null,onComplete,receiving=null})=>{
   const rosieFieldRefs=useRef({});
   const [priceDiff,setPriceDiff]=useState(null); // line prices that differ from the price list — Advance? / reason is asked before saving
   const [typeManual,setTypeManual]=useState(false); // staff picked the payment type themselves — stop auto-suggesting
@@ -20901,9 +20916,9 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
     invoiceNo:   _c ? _c.id : (shopId==="ros-india" ? "" : autoInv),
     invAssigned: _c ? true : (shopId==="ros-india" ? false : true),
     invEditing:  false,
-    customer:    "",
-    contact:     "",
-    destinationCountry: _c?(_c.destinationCountry||""):"",
+    customer:    receiving?(receiving.customer||""):"",
+    contact:     receiving?(receiving.phone||receiving.contact||""):"",
+    destinationCountry: _c?(_c.destinationCountry||""):(receiving?(receiving.destinationCountry||""):""),
     taxInclusive: false,
     taxRate:     0,
     discount:    "",
@@ -20912,13 +20927,13 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
     // It is stored in Other Charges, labelled "Shipping".
     otherCharges:shopId==="ros-hairlines"?String(ukDeliveryFor(0)):"",
     otherChargesLabel:shopId==="ros-hairlines"?"Shipping":"Other Charges",
-    payBy:       _c?(_c.pay||defaultPay):defaultPay,
+    payBy:       _c?(_c.pay||defaultPay):(receiving?(receiving.pay||defaultPay):defaultPay),
     shopInvoiceNo: _c?(_c.shopInvoiceNo||""):"",
     paidBy:      _c?(_c.paidBy||""):"",
     paymentMethod: _c?(_c.paymentMethod||""):"",
     trackingNo:  "",
-    dispatchFrom: _c?(_c.dispatchFrom||(shopId==="ros-india" ? "India-Unit1" : "")):(shopId==="ros-india" ? "India-Unit1" : ""),
-    status:      _c?String(_c.ful||_c.status||"PENDING").toUpperCase():"PENDING",
+    dispatchFrom: _c?(_c.dispatchFrom||(shopId==="ros-india" ? "India-Unit1" : "")):((receiving&&receiving.dispatchFrom)?receiving.dispatchFrom:(shopId==="ros-india" ? "India-Unit1" : "")),
+    status:      _c?String(_c.ful||_c.status||"PENDING").toUpperCase():((receiving&&["PENDING","FULFILLED"].includes(String(receiving.ful||receiving.status||"").toUpperCase()))?String(receiving.ful||receiving.status).toUpperCase():"PENDING"),
     sentDate:    "",
     returnReqDate: "",
     returnRcvd:  "",
@@ -20926,7 +20941,7 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
     tag:         _c?joinTags(parseTags(_c.tag).filter(t=>t!==AWAITING_TAG)):"",
     paymentType: "FULL",
     remarks:     _c?(_c.rem||_c.remarks||""):"",
-    address:     "",
+    address:     receiving?(receiving.address||""):"",
     purInvNo:    "",
     purInvDate:  "",
     purAmount:   "",
@@ -20952,6 +20967,41 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
   const [showNewCust,setShowNewCust]=useState(false);
   const [custAcOpen,setCustAcOpen]=useState(false);
   const [custAcMatches,setCustAcMatches]=useState([]);
+  const [recvAmt,setRecvAmt]=useState("");        // "Receive payment" mode: amount typed by staff (never pre-filled)
+  const [recvType,setRecvType]=useState(null);    // null = Part / Final chosen automatically from the amount
+  const [recvBusy,setRecvBusy]=useState(false);
+  // Balance still due on the open order (Advance) of a customer, 0 if none — shown beside the name while typing.
+  const dealBalanceFor=(name,phone)=>{
+    try{
+      const virt={id:"__new__",customer:name,phone:phone||"",contact:phone||"",date:form.date,paymentType:"PART",invoiceNo:"~",amount:0};
+      const all=[...(sales||[]),virt];
+      const ids=findInstalmentGroupIds(virt,all);
+      if(ids.length<2) return 0;
+      const group=all.filter(x=>ids.includes(x.id));
+      const adv=group.find(x=>inferPaymentType(x)==="ADVANCE");
+      if(!adv) return 0;
+      let expected=Number(adv.expectedTotal)||0;
+      if(!(expected>0)){const lt=listTotalForLines(adv.saleLines,shopId);expected=lt?lt.total:0;}
+      if(!(expected>0)) return 0;
+      const prior=group.filter(x=>x.id!=="__new__").reduce((a,x)=>a+(Number(x.amount)||0),0);
+      return Math.max(0,parseFloat((expected-prior).toFixed(2)));
+    }catch{return 0;}
+  };
+  // Name suggestions come from the saved customer list AND from every customer who has ever bought in this shop,
+  // so a customer is never missing just because their record wasn't saved to the customer list.
+  const suggestCustomers=(q)=>{
+    const d10=v=>String(v||"").replace(/\D/g,"").slice(-10);
+    const seen=new Set(); const out=[];
+    const add=(name,phone)=>{
+      const n=String(name||"").trim(); if(!n) return;
+      const key=n.toLowerCase()+"|"+d10(phone);
+      if(seen.has(key)) return; seen.add(key); out.push({name:n,phone:phone||""});
+    };
+    (customerList||[]).forEach(c=>{ if(String(c.name||"").toLowerCase().includes(q)) add(c.name,c.phone||c.whatsapp); });
+    (sales||[]).forEach(x=>{ if(String(x.customer||"").toLowerCase().includes(q)) add(x.customer,x.phone||x.contact); });
+    const withPhone=new Set(out.filter(o=>d10(o.phone)).map(o=>o.name.toLowerCase()));
+    return out.filter(o=>d10(o.phone)||!withPhone.has(o.name.toLowerCase())).slice(0,8).map(o=>({...o,bal:dealBalanceFor(o.name,o.phone)}));
+  };
 
   const inp={width:"100%",border:"1px solid #e2e8f0",borderRadius:9,padding:"9px 13px",fontSize:13,outline:"none",fontFamily:"DM Sans,sans-serif",boxSizing:"border-box",color:"#374151",background:"white",transition:"border-color 0.15s"};
   const fo=e=>e.target.style.borderColor=shop.accent;
@@ -21257,6 +21307,111 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
     if(!typeManual||sameAsChosen) return (<div style={{margin:"0 0 8px",padding:"8px 11px",borderRadius:9,background:"#eff6ff",border:"1px solid #bfdbfe",fontSize:12,fontWeight:700,color:"#1d4ed8"}}>💡 {why} Marked as <b>{_TL[_suggest]}</b>.{(_suggest==="PART"||_suggest==="FINAL")&&<span style={{fontWeight:600,color:"#475569"}}> If this is a separate new order, choose Full.</span>}</div>);
     return (<div style={{margin:"0 0 8px",padding:"8px 11px",borderRadius:9,background:"#fffbeb",border:"1px solid #fde68a",fontSize:12,fontWeight:700,color:"#92400e",display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}><span>⚠ {why} You chose <b>{_TL[form.paymentType]||form.paymentType}</b>.</span><button type="button" onClick={()=>{setTypeManual(false);set("paymentType",_suggest);}} style={{padding:"2px 10px",borderRadius:999,border:"1px solid #f59e0b",background:"white",color:"#92400e",fontWeight:800,fontSize:11,cursor:"pointer",fontFamily:"inherit"}}>Use {_TL[_suggest]}</button></div>);
   })();
+  // ── "Receive payment" mode: the next payment of an order that already has an Advance (opened from the Sales page) ──
+  // Customer, phone, address and destination come from the order, so only the date, amount and account are needed.
+  if(receiving){
+    const money=n=>shop.symbol+Number(n||0).toLocaleString();
+    const _adv=_openDeal?(sales||[]).find(x=>x.id===_openDeal.advanceId):null;
+    const _itemTxt=_adv?String(_adv.item||"").replace(/^__LINES__:[^\n]*\n?/,"").replace(/\s*\(x1\)/gi,"").trim():"";
+    const bal=_openDeal?parseFloat((_openDeal.expected-_openDeal.prior).toFixed(2)):null;
+    const amt=parseFloat(recvAmt)||0;
+    const autoType=(bal!=null&&amt>0&&amt>=bal-0.5)?"FINAL":"PART";
+    const payType=recvType||autoType;
+    const after=bal!=null?parseFloat((bal-amt).toFixed(2)):null;
+    const needAcct=shopId==="ros-india"&&INDIA_ACCT_PAYS.includes(form.payBy);
+    const doSave=async()=>{
+      if(recvBusy) return;
+      if(form.date&&form.date>localTodayISO()){showAlert("Payment date can't be in the future. Please pick today's date or an earlier one.");return;}
+      if(!(amt>0)){showAlert("Please enter the amount received.");return;}
+      if(bal!=null&&amt>bal+0.5){showAlert("The amount received is more than the balance still due ("+money(bal)+"). Please check the amount.");return;}
+      if(!String(form.destinationCountry||"").trim()){showAlert("Please select the destination country.");return;}
+      if(needAcct){
+        if(!form.paymentMethod||!form.paymentMethod.trim()){showAlert("Please select how the payment was made — UPI, Bank Transfer, International, or Other.");return;}
+        if(!form.paidBy||!form.paidBy.trim()){showAlert("Please enter who made the payment (Paid By).");return;}
+      }
+      if(payType==="FINAL"&&bal!=null&&amt<bal-0.5){
+        if(!(await showConfirm("This is marked as the Final payment, but "+money(bal-amt)+" of the order will still be unpaid after it.\n\nSave it as the Final payment anyway?"))) return;
+      }
+      setRecvBusy(true);
+      try{
+      const _note=(payType==="FINAL"?"Final":"Part")+" payment of order "+(_openDeal?_openDeal.advanceId:receiving.id);
+      await onSave({...form,paymentType:payType,expectedTotal:"",remarks:[form.remarks,_note].filter(x=>x&&String(x).trim()).join(" | "),item:"",qty:"1",amount:amt,saleLines:[],discount:0,otherCharges:0,taxRate:0,otherChargesLabel:form.otherChargesLabel,address:form.address||"",paidBy:(form.paidBy||"").trim(),paymentMethod:(form.paymentMethod||"").trim(),purInvNo:"",purInvDate:"",purAmount:0,trackingNo:"",deliveryDate:"",deliveryTime:"",dispatchFrom:form.dispatchFrom||""}) ;
+      }finally{ setRecvBusy(false); }
+    };
+    const tile=(label,val,col,bg)=>(<div style={{flex:1,minWidth:92,padding:"9px 11px",borderRadius:10,background:bg,border:"1px solid "+col+"33"}}><div style={{fontSize:9.5,fontWeight:800,color:col,textTransform:"uppercase",letterSpacing:"0.06em"}}>{label}</div><div style={{fontSize:16,fontWeight:900,color:"#0f172a",fontFamily:"DM Mono,monospace",marginTop:2}}>{val}</div></div>);
+    const typeBtn=(k,label)=>{const on=payType===k;return(<button type="button" onClick={()=>setRecvType(k)} style={{flex:1,padding:"9px 6px",borderRadius:9,cursor:"pointer",fontFamily:"inherit",fontSize:12,fontWeight:on?800:600,border:"1.5px solid "+(on?(k==="FINAL"?"#ec4899":"#f97316"):"#e2e8f0"),background:on?(k==="FINAL"?"#fdf2f8":"#fff7ed"):"white",color:on?(k==="FINAL"?"#be185d":"#c2410c"):"#64748b"}}>{label}{on&&!recvType&&amt>0?" ✓":""}</button>);};
+    return(
+      <div style={{fontFamily:"DM Sans,sans-serif"}}>
+        <div style={{padding:"13px 14px",borderRadius:12,background:"#f8fafc",border:"1px solid #e2e8f0",marginBottom:12}}>
+          <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:10}}>
+            <div style={{width:36,height:36,borderRadius:10,background:shop.sb,display:"flex",alignItems:"center",justifyContent:"center",color:"white",fontWeight:800,fontSize:15,flexShrink:0}}>{String(form.customer||"?").charAt(0).toUpperCase()}</div>
+            <div style={{minWidth:0,flex:1}}>
+              <div style={{fontWeight:800,fontSize:14,color:"#0f172a",textTransform:"uppercase",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{form.customer}</div>
+              <div style={{fontSize:11.5,color:"#64748b"}}>{form.contact||"—"}{_openDeal?" · Order "+_openDeal.advanceId:""}</div>
+            </div>
+          </div>
+          {_itemTxt&&(<div style={{fontSize:12,color:"#374151",marginBottom:10}}>🛍️ {_itemTxt}</div>)}
+          {_openDeal?(
+            <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+              {tile("Expected total",money(_openDeal.expected),"#92400e","#fffbeb")}
+              {tile("Received so far",money(_openDeal.prior),"#166534","#f0fdf4")}
+              {tile("Balance",money(bal),bal>0.5?"#b91c1c":"#166534",bal>0.5?"#fef2f2":"#f0fdf4")}
+            </div>
+          ):(
+            <div style={{fontSize:11.5,color:"#92400e",background:"#fffbeb",border:"1px solid #fde68a",borderRadius:9,padding:"8px 10px"}}>The Expected Total isn't set on this order, so the balance can't be shown. Enter the amount received and choose Part or Final.</div>
+          )}
+        </div>
+
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:10}}>
+          <div><label style={lbl}>Date</label><input type="date" value={form.date} onChange={e=>set("date",e.target.value)} style={inp} onFocus={fo} onBlur={bl}/></div>
+          <div>
+            <label style={lbl}>Amount received ({shop.symbol}) <span style={{color:"#dc2626"}}>*</span></label>
+            <input autoFocus type="number" onWheel={e=>e.target.blur()} value={recvAmt} onChange={e=>setRecvAmt(e.target.value)} placeholder="0.00" style={{...inp,fontWeight:800,fontFamily:"DM Mono,monospace"}} onFocus={fo} onBlur={bl}/>
+            {bal!=null&&bal>0.5&&(<button type="button" onClick={()=>setRecvAmt(String(bal))} style={{marginTop:5,padding:"3px 10px",borderRadius:999,border:"1px dashed "+shop.accent,background:shop.accentBg,color:shop.accent,fontSize:11,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>Use full balance {money(bal)}</button>)}
+          </div>
+        </div>
+
+        <div style={{marginBottom:10}}>
+          <label style={lbl}>This payment is</label>
+          <div style={{display:"flex",gap:8}}>{typeBtn("PART","🔄 Part payment")}{typeBtn("FINAL","🏁 Final payment")}</div>
+          {amt>0&&after!=null&&(<div style={{marginTop:6,fontSize:11.5,fontWeight:700,color:after>0.5?"#b45309":"#15803d"}}>{after>0.5?"Balance after this payment: "+money(after):"✅ This completes the order — nothing left to pay."}{recvType?"":" (chosen automatically)"}</div>)}
+        </div>
+
+        <div style={{marginBottom:10}}>
+          <label style={lbl}>Payment to</label>
+          {shopId==="ros-india"
+            ? <BankPicker value={form.payBy} options={PAY_OPTIONS} onChange={v=>set("payBy",v)} />
+            : <select value={form.payBy} onChange={e=>set("payBy",e.target.value)} style={inp}>{PAY_OPTIONS.map(o=><option key={o}>{o}</option>)}</select>}
+        </div>
+        {(form.payBy==="SHOP"||form.payBy==="SHOPIFY")&&(<div style={{marginBottom:10}}><label style={lbl}>{form.payBy==="SHOPIFY"?"Shopify Order No.":"Shop Invoice No."}</label><input value={form.shopInvoiceNo} onChange={e=>set("shopInvoiceNo",e.target.value)} style={inp} onFocus={fo} onBlur={bl}/></div>)}
+        {needAcct&&(
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:10}}>
+            <div>
+              <label style={lbl}>Payment Method <span style={{color:"#dc2626"}}>*</span></label>
+              <select value={PAYMENT_METHOD_PRESETS.includes(form.paymentMethod)?form.paymentMethod:(form.paymentMethod?"OTHER":"")} onChange={e=>set("paymentMethod",e.target.value==="OTHER"?" ":e.target.value)} style={inp}>
+                <option value="">Select…</option>
+                {PAYMENT_METHOD_PRESETS.map(o=><option key={o} value={o}>{o}</option>)}
+                <option value="OTHER">Other…</option>
+              </select>
+              {(!!form.paymentMethod&&!PAYMENT_METHOD_PRESETS.includes(form.paymentMethod))&&(<input value={form.paymentMethod.trim()===""?"":form.paymentMethod} onChange={e=>set("paymentMethod",e.target.value)} placeholder="Enter payment method…" autoFocus style={{...inp,marginTop:6,border:"1px solid "+shop.accent}} onFocus={fo} onBlur={bl}/>)}
+            </div>
+            <div><label style={lbl}>Paid By <span style={{color:"#dc2626"}}>*</span></label><input value={form.paidBy} onChange={e=>set("paidBy",e.target.value)} placeholder="Who sent the money…" style={inp} onFocus={fo} onBlur={bl}/></div>
+          </div>
+        )}
+        {!String(form.destinationCountry||"").trim()&&(
+          <div style={{marginBottom:10}}>
+            <DestinationCountryField value={form.destinationCountry} onChange={v=>set("destinationCountry",v)} sales={sales} lbl={lbl} inp={inp} fo={fo} bl={bl} accent={shop.accent} invalid/>
+          </div>
+        )}
+        <div style={{marginBottom:14}}><label style={lbl}>Remarks (optional)</label><input value={form.remarks} onChange={e=>set("remarks",e.target.value)} placeholder="Notes…" style={inp} onFocus={fo} onBlur={bl}/></div>
+
+        <div style={{display:"flex",gap:10}}>
+          <button type="button" onClick={onClose} style={{flex:1,padding:"11px 0",borderRadius:10,border:"1px solid #e2e8f0",background:"white",color:"#374151",fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit"}}>Cancel</button>
+          <button type="button" onClick={doSave} disabled={recvBusy} style={{flex:2,padding:"11px 0",borderRadius:10,border:"none",background:shop.accent,color:"white",fontWeight:800,fontSize:13,cursor:recvBusy?"not-allowed":"pointer",fontFamily:"inherit",opacity:recvBusy?0.6:1,boxShadow:"0 4px 14px "+shop.accent+"44"}}>💾 Record payment</button>
+        </div>
+      </div>
+    );
+  }
   return(<>
     {priceDiff&&(<PriceDiffModal shopId={shopId} mismatches={priceDiff} accent={shop.accent} onCancel={()=>setPriceDiff(null)} onConfirm={(r)=>{setPriceDiff(null);handleSave(r);}}/>)}
     {partPaidAsk&&(<PartPaidModal shopId={shopId} info={{saleTotal:grandTotal,received:receivedTotal,balance:_calc.balance}} accent={shop.accent} onCancel={()=>setPartPaidAsk(null)} onAdvance={()=>{const _r=partPaidAsk.reason;setPartPaidAsk(null);handleSave(_r||undefined,{asAdvance:true});}}/>)}
@@ -21363,11 +21518,11 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
               <div style={{marginBottom:7,position:"relative"}}>
                 <label style={lbl}>Name</label>
                 <div style={{display:"flex",gap:5}}>
-                  <input ref={el=>{rosieFieldRefs.current.customer=el;}} value={form.customer} onChange={e=>{setCustomerName(e.target.value);const q=e.target.value.trim().toLowerCase();if(q.length>=1){const m=customerList.filter(c=>c.name.toLowerCase().includes(q)).slice(0,6);setCustAcMatches(m);setCustAcOpen(m.length>0);}else{setCustAcOpen(false);setCustAcMatches([]);}}} onBlur={()=>setTimeout(()=>setCustAcOpen(false),180)} placeholder="Type name…" style={{...inp,flex:1}} onFocus={fo} autoComplete="off"/>
+                  <input ref={el=>{rosieFieldRefs.current.customer=el;}} value={form.customer} onChange={e=>{setCustomerName(e.target.value);const q=e.target.value.trim().toLowerCase();if(q.length>=1){const m=suggestCustomers(q);setCustAcMatches(m);setCustAcOpen(m.length>0);}else{setCustAcOpen(false);setCustAcMatches([]);}}} onBlur={()=>setTimeout(()=>setCustAcOpen(false),180)} placeholder="Type name…" style={{...inp,flex:1}} onFocus={fo} autoComplete="off"/>
                   <button type="button" onClick={()=>setShowNewCust(true)} style={{width:32,height:34,borderRadius:8,cursor:"pointer",border:"1px solid "+shop.accent+"55",background:shop.accentBg,color:shop.accent,fontSize:16,display:"flex",alignItems:"center",justifyContent:"center"}}>+</button>
                 </div>
                 {custAcOpen&&custAcMatches.length>0&&(<div style={{position:"absolute",top:"100%",left:0,right:0,zIndex:200,background:"white",border:"1px solid "+shop.accent+"44",borderRadius:10,boxShadow:"0 8px 24px rgba(0,0,0,0.15)",maxHeight:180,overflowY:"auto",marginTop:3}}>
-                  {custAcMatches.map((c,i)=>(<div key={i} onMouseDown={()=>{setCustomerName(c.name);set("contact",c.phone||"");setCustAcOpen(false);}} style={{padding:"9px 12px",borderBottom:i<custAcMatches.length-1?"1px solid #f1f5f9":"none",display:"flex",alignItems:"center",gap:8}} onMouseEnter={e=>e.currentTarget.style.background=shop.accentBg} onMouseLeave={e=>e.currentTarget.style.background="white"}><div style={{width:26,height:26,borderRadius:7,background:shop.sb,display:"flex",alignItems:"center",justifyContent:"center",color:"white",fontWeight:800,fontSize:11,flexShrink:0}}>{c.name.charAt(0)}</div><div><p style={{margin:0,fontSize:12,fontWeight:700,color:"#0f172a"}}>{c.name}</p><p style={{margin:0,fontSize:10,color:"#94a3b8"}}>{c.phone||"—"}</p></div></div>))}
+                  {custAcMatches.map((c,i)=>(<div key={i} onMouseDown={()=>{setCustomerName(c.name);set("contact",c.phone||"");setCustAcOpen(false);}} style={{padding:"9px 12px",borderBottom:i<custAcMatches.length-1?"1px solid #f1f5f9":"none",display:"flex",alignItems:"center",gap:8}} onMouseEnter={e=>e.currentTarget.style.background=shop.accentBg} onMouseLeave={e=>e.currentTarget.style.background="white"}><div style={{width:26,height:26,borderRadius:7,background:shop.sb,display:"flex",alignItems:"center",justifyContent:"center",color:"white",fontWeight:800,fontSize:11,flexShrink:0}}>{c.name.charAt(0)}</div><div style={{flex:1,minWidth:0}}><p style={{margin:0,fontSize:12,fontWeight:700,color:"#0f172a"}}>{c.name}</p><p style={{margin:0,fontSize:10,color:"#94a3b8"}}>{c.phone||"—"}</p></div>{c.bal>0&&(<span title="This customer has an open order with a balance to pay" style={{fontSize:10,fontWeight:800,color:"#b45309",background:"#fffbeb",border:"1px solid #fde68a",borderRadius:999,padding:"2px 8px",whiteSpace:"nowrap"}}>⏳ Balance {shop.symbol}{Number(c.bal).toLocaleString()}</span>)}</div>))}
                 </div>)}
               </div>
               <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:7,marginBottom:7}}>
