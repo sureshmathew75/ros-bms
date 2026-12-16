@@ -730,7 +730,7 @@ export default function SalesPanel({
   /* Payment channel quick filter — Bank vs Shop/Shopify. "ALL" = no filter.
      Independent of status tabs, same pattern as flaggedOnly above. */
   const [payFilter, setPayFilter] = useState("ALL"); // "ALL" | "SHOP" | "BANK" (non-India) | "SIB" | "HDFC" | "FEDERAL BANK" | "PAYPAL INDIA" (India)
-  const isBankPay = (s) => { const p = (s.pay || "SHOP").toUpperCase(); return p === "BANK" || p === "SIB" || p === "HDFC" || p === "FEDERAL BANK" || p === "PAYPAL INDIA"; };
+  const isBankPay = (s) => { const p = (s.pay || "SHOP").toUpperCase(); return p === "BANK" || p === "SIB" || p === "SIB 2780" || p === "HDFC" || p === "FEDERAL BANK" || p === "PAYPAL INDIA"; };
   // Which payment-channel pill a sale falls under. India splits its bank
   // payments into SIB vs HDFC specifically; other shops keep the simpler
   // Shop vs Bank split. The legacy "BANK" value (from before HDFC existed
@@ -741,6 +741,7 @@ export default function SalesPanel({
     if (p === "HDFC") return "HDFC";
     if (p === "FEDERAL BANK") return "FEDERAL BANK";
     if (p === "PAYPAL INDIA") return "PAYPAL INDIA";
+    if (p === "SIB 2780") return "SIB 2780";
     if (p === "SIB") return "SIB";
     if (p === "BANK") return isIndiaShop ? "SIB" : "BANK";
     return "SHOP";
@@ -862,7 +863,7 @@ export default function SalesPanel({
 
   /* ── Payment channel counts (from period+search filtered, pre-payFilter) ── */
   const payCounts = useMemo(() => {
-    const c = { SHOP: 0, BANK: 0, SIB: 0, HDFC: 0, "FEDERAL BANK": 0, "PAYPAL INDIA": 0 };
+    const c = { SHOP: 0, BANK: 0, SIB: 0, "SIB 2780": 0, HDFC: 0, "FEDERAL BANK": 0, "PAYPAL INDIA": 0 };
     periodFiltSales.forEach(s => { c[payBucket(s)]++; });
     return c;
   }, [periodFiltSales, isIndiaShop]);
@@ -2066,7 +2067,8 @@ ${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
         <div style={{ display: "flex", alignItems: "stretch", flexShrink: 0 }}>
           {(isIndiaShop ? [
             { key: "SHOP", icon: "🛍️", label: "Shop", color: "#059669", bg: "#d1fae5" },
-            { key: "SIB",  icon: "🏦", label: "SIB",  color: "#b91c1c", bg: "#fef2f2" },
+            { key: "SIB", icon: "🏦", label: "SIB", num: "0001", color: "#b91c1c", bg: "#fef2f2" },
+            { key: "SIB 2780", icon: "🏦", label: "SIB", num: "2780", color: "#a21caf", bg: "#fdf4ff" },
             { key: "HDFC", icon: "🏦", label: "HDFC", color: "#1d4ed8", bg: "#eff6ff" },
             { key: "FEDERAL BANK", icon: "🏦", label: "Federal", color: "#c2410c", bg: "#fff7ed" },
             { key: "PAYPAL INDIA", icon: "💳", label: "PayPal", color: "#4338ca", bg: "#eef2ff" },
@@ -2088,7 +2090,7 @@ ${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
                   fontWeight: isActive ? 800 : 600, fontSize: 12,
                 }}>
                 {isIndiaShop ? <BankIcon pay={p.key} size={16} /> : <span>{p.icon}</span>}
-                <span className={isIndiaShop ? "bk-name" : undefined}>{p.label}</span>
+                <span><span className={isIndiaShop ? "bk-name" : undefined}>{p.label}{p.num ? " " : ""}</span>{p.num || ""}</span>
                 <span style={{
                   background: isActive ? p.color : "#e2e8f0",
                   color: isActive ? "white" : "#64748b",
@@ -2936,7 +2938,7 @@ ${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
                       {editPayId === s.id ? (isIndiaShop ? (
                         <BankMenu
                           value={payBucket(s)}
-                          options={["SHOP", "SIB", "HDFC", "FEDERAL BANK", "PAYPAL INDIA"]}
+                          options={["SHOP", "SIB", "SIB 2780", "HDFC", "FEDERAL BANK", "PAYPAL INDIA"]}
                           onClose={() => setEditPayId(null)}
                           onPick={newPay => {
                             const currentVal = payBucket(s);
@@ -3612,8 +3614,8 @@ Thank you for your cooperation and for shopping with ${signOff}.`;
 
             // Build amount cell — instalment breakdown or single amount
             let amountCell = "";
-            const payLabelP = (isIndiaShop&&(s.pay==="BANK"||s.pay==="SIB"))?"SIB":(s.pay||"SHOP");
-            const payColorP = (s.pay==="BANK"||s.pay==="SIB"||s.pay==="HDFC"||s.pay==="FEDERAL BANK"||s.pay==="PAYPAL INDIA")?"#2563eb":"#059669";
+            const payLabelP = (isIndiaShop&&(s.pay==="BANK"||s.pay==="SIB"))?"SIB 0001":(s.pay||"SHOP");
+            const payColorP = (s.pay==="BANK"||s.pay==="SIB"||s.pay==="SIB 2780"||s.pay==="HDFC"||s.pay==="FEDERAL BANK"||s.pay==="PAYPAL INDIA")?"#2563eb":"#059669";
             const paymentCell = colOn("Payment")
               ? `<td style="vertical-align:top"><span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:999px;background:${payColorP}18;color:${payColorP}">${payLabelP}</span></td>`
               : "";

@@ -31,7 +31,8 @@ const CashSvg = ({ s }) => (
 );
 
 export const BANK_META = {
-  "SIB":          { short: "SIB",     name: "South Indian Bank", color: "#b91c1c", bg: "#fef2f2", border: "#fecaca", logo: LOGO.SIB },
+  "SIB":          { short: "SIB", num: "0001", name: "SIB 0001", color: "#b91c1c", bg: "#fef2f2", border: "#fecaca", logo: LOGO.SIB },
+  "SIB 2780":     { short: "SIB", num: "2780", name: "SIB 2780", color: "#a21caf", bg: "#fdf4ff", border: "#f0abfc", logo: LOGO.SIB },
   "HDFC":         { short: "HDFC",    name: "HDFC Bank",         color: "#1d4ed8", bg: "#eff6ff", border: "#bfdbfe", logo: LOGO.HDFC },
   "FEDERAL BANK": { short: "Federal", name: "Federal Bank",      color: "#c2410c", bg: "#fff7ed", border: "#fed7aa", logo: LOGO.FEDERAL },
   "PAYPAL INDIA": { short: "PayPal",  name: "PayPal India",      color: "#4338ca", bg: "#eef2ff", border: "#c7d2fe", logo: LOGO.PAYPAL },
@@ -43,7 +44,8 @@ export const BANK_META = {
 export const bankKey = (pay) => {
   const p = String(pay == null ? "" : pay).trim().toUpperCase();
   if (!p) return "SHOP";
-  if (p === "BANK" || p === "SIB") return "SIB";
+  if (/^SIB[\s\-_]*2780$/.test(p)) return "SIB 2780";
+  if (p === "BANK" || p === "SIB" || /^SIB[\s\-_]*0*1$/.test(p)) return "SIB";
   if (p === "HDFC") return "HDFC";
   if (p === "FEDERAL BANK" || p === "FEDERAL") return "FEDERAL BANK";
   if (p === "PAYPAL INDIA" || p === "PAYPAL") return "PAYPAL INDIA";
@@ -85,7 +87,7 @@ export const BankBadge = ({ pay, size = 18, fallback }) => {
       background: m.bg, border: "1px solid " + m.border, color: m.color, fontWeight: 800, fontSize: 11.5, whiteSpace: "nowrap", lineHeight: 1,
     }}>
       <BankIcon pay={k} size={size} />
-      <span className="bk-name">{m.short}</span>
+      {m.num ? <span><span className="bk-name">{m.short} </span>{m.num}</span> : <span className="bk-name">{m.short}</span>}
     </span>
   );
 };
@@ -110,7 +112,7 @@ export const BankPicker = ({ value, options, onChange, innerRef }) => {
               boxShadow: on ? "0 2px 8px rgba(0,0,0,0.10)" : "none", transition: "all .12s",
             }}>
             {m ? <BankIcon pay={k} size={17} /> : null}
-            <span className="bk-name" style={{ whiteSpace: "nowrap" }}>{m ? m.short : o}</span>
+            <span className="bk-name" style={{ whiteSpace: "nowrap" }}>{m ? (m.short + (m.num ? " " + m.num : "")) : o}</span>
             {on && <span style={{ fontSize: 11 }}>✓</span>}
           </button>
         );

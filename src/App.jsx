@@ -214,6 +214,7 @@ const BSTYLE={
   SHOP:             {bg:"#f1f5f9",c:"#475569",b:"#e2e8f0"},
   BANK:             {bg:"#dbeafe",c:"#1d4ed8",b:"#bfdbfe"},
   SIB:              {bg:"#fef2f2",c:"#b91c1c",b:"#fca5a5"},
+  "SIB 2780":       {bg:"#fdf4ff",c:"#a21caf",b:"#f0abfc"},
   HDFC:             {bg:"#eff6ff",c:"#1d4ed8",b:"#93c5fd"},
   "FEDERAL BANK":   {bg:"#fff7ed",c:"#c2410c",b:"#fdba74"},
   "PAYPAL INDIA":   {bg:"#eef2ff",c:"#4338ca",b:"#a5b4fc"},
@@ -242,7 +243,7 @@ const STATUS_ROW_BG={
 };
 // ROS India accounts that receive money other than the shop till. Staff must
 // record Payment Method + Paid By for every one of these.
-const INDIA_ACCT_PAYS=["SIB","HDFC","FEDERAL BANK","PAYPAL INDIA"];
+const INDIA_ACCT_PAYS=["SIB","SIB 2780","HDFC","FEDERAL BANK","PAYPAL INDIA"];
 const Badge=({l})=>{
   const b=BSTYLE[l]||{bg:"#f1f5f9",c:"#475569",b:"#e2e8f0"};
   return <span style={{display:"inline-flex",alignItems:"center",padding:"2px 10px",borderRadius:999,fontSize:11,fontWeight:700,background:b.bg,color:b.c,border:"1px solid "+b.b}}>{l}</span>;
@@ -18915,7 +18916,7 @@ const EditSaleForm=({shopId,shop,sale,onSave,onClose,customers=[],allSales=[],is
   const isExchanged=form.status==="EXCHANGED";
   const isRefunded=form.status==="REFUNDED";
   const statusColor={"PENDING":"#a16207","FULFILLED":"#15803d","RETURN RQSTD":"#c2410c","RETURN RCVD":"#991b1b","EXCHANGED":"#4338ca","REFUNDED":"#6b21a8","GOOD FEEDBACK RCVD":"#065f46","NEGATIVE FEEDBACK RCVD":"#9f1239"};
-  const PAY_OPTS = shopId==="ros-india" ? ["SIB","HDFC","FEDERAL BANK","PAYPAL INDIA","SHOP"] : ["SHOP","BANK","EXCHANGE","GIFT","PROMOTION","SHOPIFY"];
+  const PAY_OPTS = shopId==="ros-india" ? ["SIB","SIB 2780","HDFC","FEDERAL BANK","PAYPAL INDIA","SHOP"] : ["SHOP","BANK","EXCHANGE","GIFT","PROMOTION","SHOPIFY"];
 
   // ROS India: admin-verified sale → staff cannot change items / amount
   const amountLocked=shopId==="ros-india"&&isStaff&&!!sale.verified;
@@ -20855,7 +20856,7 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
   const [contactTouched,setContactTouched]=useState(false);   // Rosie checks the phone number once the box has been left
   const [showAddressModal,setShowAddressModal]=useState(false);
   const defaultPay = shopId === "ros-india" ? "SIB" : "SHOP";
-  const PAY_OPTIONS = shopId === "ros-india" ? ["SIB","HDFC","FEDERAL BANK","PAYPAL INDIA","SHOP"] : ["BANK","SHOP","EXCHANGE","GIFT","PROMOTION","SHOPIFY"];
+  const PAY_OPTIONS = shopId === "ros-india" ? ["SIB","SIB 2780","HDFC","FEDERAL BANK","PAYPAL INDIA","SHOP"] : ["BANK","SHOP","EXCHANGE","GIFT","PROMOTION","SHOPIFY"];
   const PAYMENT_METHOD_PRESETS = ["UPI","Bank Transfer","International"];
   const _now=new Date();
   const _yr=_now.getMonth()>=3?_now.getFullYear():_now.getFullYear()-1;
