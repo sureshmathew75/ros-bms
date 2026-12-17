@@ -8816,11 +8816,12 @@ const ShopDashboard=({shopId,onBack,user,onLogout,salesData,setSalesData,custome
     {id:"inventory",l:"Stock",ic:"📦"},
     {id:"weeklyroutine",l:"Weekly Routine",ic:"🗓️"},
     {id:"expenses", l:"Expenses", ic:"💳"},
+    {id:"reconciliation", l:"Bank vs Sales", ic:"🏦"},
     {id:"documents",l:"Documents",ic:"📎"},
     {id:"analytics",l:"Analytics",ic:"📊"},
     {id:"reports",  l:"Reports",  ic:"📋"},
     {id:"factoryqueue",l:"Fulfilment Tracker",ic:"🏭"},
-  ].filter(n=>(ROLE_NAV[user?.role||"admin"]||ROLE_NAV.admin).includes(n.id)).filter(n=>n.id!=="settings").filter(n=>n.id!=="attendance"||shopId==="ros-india").filter(n=>n.id!=="inventory"||shopId==="ros-india").filter(n=>n.id!=="pricelist"||isPriceShop(shopId)).filter(n=>n.id!=="payroll"||shopId==="ros-india").filter(n=>n.id!=="daybook"||shopId==="ros-india").filter(n=>n.id!=="memos"||shopId==="ros-india").filter(n=>n.id!=="weeklyroutine"||shopId==="ros-india").filter(n=>n.id!=="factoryqueue"||shopId==="ros-india").filter(n=>n.id!=="dispatch"||shopId==="ros-india");
+  ].filter(n=>(ROLE_NAV[user?.role||"admin"]||ROLE_NAV.admin).includes(n.id)).filter(n=>n.id!=="settings").filter(n=>n.id!=="attendance"||shopId==="ros-india").filter(n=>n.id!=="inventory"||shopId==="ros-india").filter(n=>n.id!=="pricelist"||isPriceShop(shopId)).filter(n=>n.id!=="payroll"||shopId==="ros-india").filter(n=>n.id!=="daybook"||shopId==="ros-india").filter(n=>n.id!=="memos"||shopId==="ros-india").filter(n=>n.id!=="weeklyroutine"||shopId==="ros-india").filter(n=>n.id!=="factoryqueue"||shopId==="ros-india").filter(n=>n.id!=="dispatch"||shopId==="ros-india").filter(n=>n.id!=="reconciliation"||shopId==="ros-selections");
 
   /* ── Factory Queue real-data mapping (ROS India only) ──────────────────
      Read-only. Maps real `sales`/`returns` into the shapes FactoryQueuePanel
@@ -9302,7 +9303,7 @@ return(
           {/* group labels */}
           {[
             {label:"HOME",       ids:["dashboard"]},
-            {label:"MONEY IN",   ids:["returns","sales"]},
+            {label:"MONEY IN",   ids:["returns","sales","reconciliation"]},
             {label:"MONEY OUT",  ids:["expenses","logistics","pettycash","purchases"]},
             {label:"DOCS, PRICE LIST & STOCK", ids:["documents","pricelist","inventory"]},
             {label:"ACTIVITIES", ids:["daybook","dispatch","factoryqueue","memos","weeklyroutine"]},
@@ -22806,8 +22807,8 @@ const INITIAL_USERS=[
    avatar:"linear-gradient(135deg,#0891b2,#6366f1)", shops:["ros-india"]},
 ];
 const ROLE_NAV={
-  superadmin:["dashboard","sales","purchases","logistics","customers","suppliers","agents","products","expenses","documents","analytics","reports","returns","pricelist","attendance","payroll","pettycash","inventory","dispatch","daybook","memos","weeklyroutine","factoryqueue","settings"],
-  admin:["dashboard","sales","purchases","logistics","customers","suppliers","agents","products","expenses","documents","analytics","reports","returns","pricelist","attendance","payroll","pettycash","inventory","dispatch","daybook","memos","weeklyroutine","factoryqueue"],
+  superadmin:["dashboard","reconciliation","sales","purchases","logistics","customers","suppliers","agents","products","expenses","documents","analytics","reports","returns","pricelist","attendance","payroll","pettycash","inventory","dispatch","daybook","memos","weeklyroutine","factoryqueue","settings"],
+  admin:["dashboard","reconciliation","sales","purchases","logistics","customers","suppliers","agents","products","expenses","documents","analytics","reports","returns","pricelist","attendance","payroll","pettycash","inventory","dispatch","daybook","memos","weeklyroutine","factoryqueue"],
   // Payroll is kept admin-only (not in staff's list) — it exposes salary,
   // advances and loan balances for every staff member, not just the
   // person viewing it. Petty Cash is different — everyone shares the one
