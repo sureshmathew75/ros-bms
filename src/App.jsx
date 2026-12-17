@@ -8,6 +8,7 @@ import BankPayoutsPanel from "./components/BankPayoutsPanel";
 import ContractPayoutsPanel from "./components/ContractPayoutsPanel";
 import ROS_INDIA_LOGO from "./ros-india-logo.png";   // registered-brand ROS INDIA logo (replaces the old L_IND everywhere)
 import InvoicesPanel from "./components/InvoicesPanel";
+import BankTab from "./components/BankVsSales";
 import CompareShops from "./components/CompareShops";
 import LogisticsPanel from "./components/LogisticsPanel";
 import ProductsPanel from "./components/ProductsPanel";
@@ -10706,7 +10707,8 @@ return(
 
           {/* ─── BANK RECONCILIATION ─── */}
           {tab==="reconciliation"&&(
-            <BankReconciliationPanel shop={shop} shopId={shopId} fmt={fmt}/>
+            <BankTab shop={shop} shopId={shopId} fmt={fmt} sales={salesData[shopId]||[]} user={user}
+              statementView={<BankReconciliationPanel shop={shop} shopId={shopId} fmt={fmt}/>}/>
           )}
 
           {/* ─── HISTORICAL DATA ─── */}
