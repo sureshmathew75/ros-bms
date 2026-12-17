@@ -6,6 +6,7 @@ import { dbLoadDispatchLog, dbSaveDispatchEntry } from "../db";
 import { BankBadge, BankIcon, BankMenu } from "./BankLogos";
 import { shortfallForSales, shortfallMessage, listPriceOf, listPriceAmounts, findListEntry } from "../priceList";
 import ItemNameCleanup from "./ItemNameCleanup";
+import ProductSalesReport from "./ProductSalesReport";
 import DespatchWordingEditor from "./DespatchWordingEditor";
 import { returnPolicySection, addressCheckSection, inspectionNoticeSection, arrivalLine, despatchSection } from "../despatchMessage";
 /* ─────────────────────────────────────────────────────────────────────────
@@ -571,6 +572,7 @@ export default function SalesPanel({
   returns = [],
 }) {
   const [showCleanup, setShowCleanup] = useState(false);
+  const [showProductReport, setShowProductReport] = useState(false);
   const [hovR,    setHovR]    = useState(null);
   const [hovKey,  setHovKey]  = useState(null);      // instalment-group key of the hovered row (lights up the whole deal)
   const [kindFilter, setKindFilter] = useState("ALL"); // legend filter: ALL | FULL | ADVANCE | PART | FINAL
@@ -1798,6 +1800,15 @@ ${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
             )}
           </div>
 
+          <button onClick={() => setShowProductReport(true)} title="See who bought a particular product, when and how many"
+            style={{
+              display: "flex", alignItems: "center", gap: 6,
+              padding: "8px 14px", borderRadius: 9, border: "1px solid #e2e8f0",
+              background: "white", color: "#374151", fontWeight: 700, fontSize: 13,
+              cursor: "pointer", fontFamily: "inherit",
+            }}>
+            📦 By Product
+          </button>
           <button onClick={() => { setShowReport(true); setRptStatuses(null); setCrossOnly(false); setRptUnit('ALL'); }}
             style={{
               display: "flex", alignItems: "center", gap: 6,
@@ -3512,6 +3523,13 @@ Thank you for your cooperation and for shopping with ${signOff}.`;
           Hover over one card to light up all the other payments of the same order. Click a colour above the table to see only that payment type. On a linked order every card shows the original invoice (🧾 Original) and the list of all its payments with dates. After a return, the refunded amount and “Exchange pending” show under the status.
         </div>
       </details>
+
+      {showProductReport && (
+        <ProductSalesReport sales={sales} shop={shop} shopId={shopId} fmt={fmt} accent={accent}
+          inferType={inferPaymentType}
+          getGroup={(s) => { const k = getInstalmentKey(s); return k ? (instalmentGroups[k] || [s]) : [s]; }}
+          onClose={() => setShowProductReport(false)} />
+      )}
 
       {showCleanup && (
         <ItemNameCleanup sales={sales} accent={accent} onApply={onApplyItemRename} onClose={() => setShowCleanup(false)} />
