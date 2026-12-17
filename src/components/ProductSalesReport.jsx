@@ -56,6 +56,8 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
   const [newestFirst, setNewestFirst] = useState(true);
   const [open, setOpen] = useState(false);
   const [showDash, setShowDash] = useState(true);
+  const [isAll, setIsAll] = useState(false);          // "All products" chosen
+  const [patSort, setPatSort] = useState("sold");     // pattern table: "sold" | "rate"
   const boxRef = useRef(null);
   // Close the suggestion list when clicking anywhere else, or pressing Esc, so it never covers the report
   useEffect(() => {
@@ -132,7 +134,8 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
     return Object.values(m).sort((a, b) => b.qty - a.qty || a.name.localeCompare(b.name));
   }, [allLines]);
 
-  const q = (picked || query).trim().toUpperCase();
+  const q = isAll ? "ALL PRODUCTS" : (picked || query).trim().toUpperCase();
+  const label = isAll ? "All products" : (picked || q);
   const suggestions = useMemo(
     () => (open ? products.filter(p => !q || p.name.includes(q)).slice(0, 12) : []),
     [products, q, open]
@@ -149,7 +152,7 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
 
   const rows = useMemo(() => {
     if (!q) return [];
-    let r = allLines.filter(l => (picked ? l.product === picked : l.product.includes(q)));
+    let r = allLines.filter(l => (isAll || (picked ? l.product === picked : l.product.includes(q))));
     r = r.filter(l => !(hideRefunded && (l.refunded || l.exchanged)));
     r = r.filter(l => {
       if (win.a && (!l.date || l.date < win.a)) return false;
@@ -184,7 +187,8 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
       if (r.stage === "returning") c.returning += r.qty;
       const mk = r.date ? r.date.getFullYear() + "-" + String(r.date.getMonth() + 1).padStart(2, "0") : "";
       if (mk) { const m = months[mk] || (months[mk] = { qty: 0, back: 0 }); m.qty += r.qty; if (r.refunded || r.exchanged) m.back += r.qty; }
-      const pr = byProduct[r.product] || (byProduct[r.product] = { name: r.product, qty: 0 }); pr.qty += r.qty;
+      const pr = byProduct[r.product] || (byProduct[r.product] = { name: r.product, qty: 0, despatched: 0, awaiting: 0, returned: 0, refunded: 0, exchanged: 0 });
+      pr.qty += r.qty; if (r.despatched) pr.despatched += r.qty; if (r.stage === "awaiting") pr.awaiting += r.qty; if (r.returned) pr.returned += r.qty; if (r.refunded) pr.refunded += r.qty; if (r.exchanged) pr.exchanged += r.qty;
       const ck = last10(r.phone) || r.customer.toLowerCase();
       const cu = byCust[ck] || (byCust[ck] = { name: r.customer, qty: 0, orders: new Set() }); cu.qty += r.qty; cu.orders.add(r.id);
     });
@@ -197,6 +201,7 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
     return {
       ...c, monthList, stages,
       topProducts: Object.values(byProduct).sort((a, b) => b.qty - a.qty).slice(0, 6),
+      allProducts: Object.values(byProduct),
       topCustomers: Object.values(byCust).sort((a, b) => b.qty - a.qty || b.orders.size - a.orders.size).slice(0, 6),
     };
   }, [rows]);
@@ -210,7 +215,7 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
     const csv = "\uFEFF" + [head, ...body].map(l => l.map(esc).join(",")).join("\r\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const a = document.createElement("a");
-    a.href = url; a.download = "product-sales-" + (picked || q).toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40) + "-" + localISO(new Date()) + ".csv";
+    a.href = url; a.download = "product-sales-" + label.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40) + "-" + localISO(new Date()) + ".csv";
     document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
   };
 
@@ -226,7 +231,7 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
       "<td>" + h((kindStyle[r.kind] || kindStyle.FULL)[1]) + "</td><td>" + h(r.status) + "</td></tr>").join("");
     const w = window.open("", "_blank", "width=1000,height=750");
     if (!w) { alert("Please allow pop-ups for this site to print the report."); return; }
-    w.document.write("<!DOCTYPE html><html><head><meta charset='utf-8'><title>Sales by Product — " + h(picked || q) + "</title><style>" +
+    w.document.write("<!DOCTYPE html><html><head><meta charset='utf-8'><title>Sales by Product — " + h(label) + "</title><style>" +
       "@page{size:A4 landscape;margin:12mm}body{font-family:Arial,sans-serif;color:#1e293b;margin:0;padding:18px}" +
       "h1{margin:0;font-size:18px}p{margin:3px 0;font-size:12px;color:#64748b}" +
       ".st{display:flex;gap:10px;margin:14px 0}.st div{flex:1;border:1px solid #e2e8f0;border-radius:8px;padding:8px 10px;background:#f8fafc}" +
@@ -234,7 +239,7 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
       "table{width:100%;border-collapse:collapse;font-size:11px}th{background:#f1f5f9;text-align:left;padding:6px 8px;font-size:9.5px;text-transform:uppercase;letter-spacing:.04em;color:#475569;border-bottom:2px solid #cbd5e1}" +
       "td{padding:6px 8px;border-bottom:1px solid #e2e8f0;vertical-align:top}tr{page-break-inside:avoid}.r{text-align:right}.m{font-family:monospace;font-weight:700}.b{font-weight:700;text-transform:uppercase}" +
       ".f{margin-top:12px;font-size:10px;color:#94a3b8;text-align:right}@media print{button{display:none}}</style></head><body>" +
-      "<h1>Sales by Product — " + h(picked || q) + "</h1>" +
+      "<h1>Sales by Product — " + h(label) + "</h1>" +
       "<p>" + h(shop?.name || "") + " · " + h(periodTxt) + (hideRefunded ? " · refunded/exchanged hidden" : "") + " · printed " + h(fmtD(new Date())) + "</p>" +
       (many ? "<p>Products included: " + h(matchedNames.join(" · ")) + "</p>" : "") +
       "<div class=st><div><b>Quantity sold</b><span>" + totals.qty + "</span></div><div><b>Orders</b><span>" + totals.orders + "</span></div><div><b>Customers</b><span>" + totals.customers + "</span></div><div><b>Value</b><span>" + h(money(totals.value)) + "</span></div><div><b>First sale</b><span>" + h(fmtD(totals.first)) + "</span></div><div><b>Latest sale</b><span>" + h(fmtD(totals.last)) + "</span></div></div>" +
@@ -245,6 +250,9 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
     w.document.close();
   };
 
+  const th = { padding: "10px 14px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em", background: "#f8fafc", borderBottom: "1px solid #e2e8f0", whiteSpace: "nowrap", textAlign: "left", position: "sticky", top: 0 };
+  const td = { padding: "10px 14px", fontSize: 12.5, color: "#374151", borderBottom: "1px solid #f1f5f9", verticalAlign: "top" };
+  const chip = (on) => ({ padding: "5px 12px", borderRadius: 999, fontSize: 11.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", border: "1px solid " + (on ? accent : "#e2e8f0"), background: on ? accent + "18" : "white", color: on ? accent : "#64748b" });
   const pct = (n, of) => (of > 0 ? Math.round((n / of) * 100) : 0);
   const card = (icon, label, value, sub, color, bg) => (
     <div style={{ padding: "13px 15px", borderRadius: 14, background: "white", border: "1px solid #e2e8f0", borderTop: "4px solid " + color, boxShadow: "0 2px 10px rgba(15,23,42,0.05)" }}>
@@ -272,7 +280,7 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10, flexWrap: "wrap" }}>
         <span style={{ fontSize: 13, fontWeight: 900, color: "#0f172a" }}>Dashboard</span>
         <span style={{ fontSize: 11.5, color: "#64748b" }}>
-          {matchedNames.length > 1 ? matchedNames.length + " products containing “" + q + "”" : (matchedNames[0] || q)} · {dash.sold} sold across {totals.orders} order{totals.orders !== 1 ? "s" : ""}
+          {isAll ? "All " + matchedNames.length + " products" : matchedNames.length > 1 ? matchedNames.length + " products containing “" + q + "”" : (matchedNames[0] || q)} · {dash.sold} sold across {totals.orders} order{totals.orders !== 1 ? "s" : ""}
         </span>
         <span style={{ marginLeft: "auto" }} />
         <span style={{ fontSize: 11.5, color: "#64748b" }}>
@@ -340,12 +348,58 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
           </div>
         ))}
       </div>
+      {matchedNames.length > 1 && (
+        <div style={{ padding: "14px 16px", borderRadius: 14, background: "white", border: "1px solid #e2e8f0", boxShadow: "0 2px 10px rgba(15,23,42,0.05)", marginBottom: 14 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
+            <div>
+              <div style={{ fontSize: 12.5, fontWeight: 800, color: "#0f172a" }}>Sales &amp; return pattern by product</div>
+              <div style={{ fontSize: 11, color: "#94a3b8" }}>Return rate = units returned ÷ units sold · click a product to open only that one</div>
+            </div>
+            <span style={{ marginLeft: "auto" }} />
+            <button onClick={() => setPatSort("sold")} style={chip(patSort === "sold")}>Most sold first</button>
+            <button onClick={() => setPatSort("rate")} style={chip(patSort === "rate")}>Highest return rate first</button>
+          </div>
+          <div style={{ maxHeight: 340, overflow: "auto", border: "1px solid #f1f5f9", borderRadius: 10 }}>
+            <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, minWidth: 720 }}>
+              <thead><tr>
+                {["Product", "Sold", "Despatched", "Awaiting", "Returned", "Refunded", "Exchanged", "Return rate"].map((h2, i) => (
+                  <th key={h2} style={{ ...th, textAlign: i === 0 ? "left" : "right", padding: "8px 12px", fontSize: 10.5 }}>{h2}</th>
+                ))}
+              </tr></thead>
+              <tbody>
+                {[...dash.allProducts].sort((a, b) => patSort === "rate"
+                  ? (b.returned / b.qty) - (a.returned / a.qty) || b.qty - a.qty
+                  : b.qty - a.qty || a.name.localeCompare(b.name)).map(pr => {
+                  const rate = pct(pr.returned, pr.qty);
+                  const rc = rate >= 30 ? "#dc2626" : rate >= 10 ? "#f97316" : "#16a34a";
+                  const c2 = { ...td, textAlign: "right", padding: "8px 12px", fontWeight: 600 };
+                  return (
+                    <tr key={pr.name} onClick={() => { setIsAll(false); setPicked(pr.name); setQuery(pr.name); }} style={{ cursor: "pointer" }}
+                      onMouseEnter={e => e.currentTarget.style.background = "#f8fafc"} onMouseLeave={e => e.currentTarget.style.background = "white"}>
+                      <td style={{ ...td, padding: "8px 12px", fontWeight: 700, color: "#0f172a", textTransform: "uppercase" }}>{pr.name}</td>
+                      <td style={{ ...c2, fontWeight: 800, color: "#0f172a" }}>{pr.qty}</td>
+                      <td style={{ ...c2, color: "#16a34a" }}>{pr.despatched}</td>
+                      <td style={{ ...c2, color: pr.awaiting ? "#d97706" : "#cbd5e1" }}>{pr.awaiting || "—"}</td>
+                      <td style={{ ...c2, color: pr.returned ? "#ea580c" : "#cbd5e1" }}>{pr.returned || "—"}</td>
+                      <td style={{ ...c2, color: pr.refunded ? "#dc2626" : "#cbd5e1" }}>{pr.refunded || "—"}</td>
+                      <td style={{ ...c2, color: pr.exchanged ? "#7c3aed" : "#cbd5e1" }}>{pr.exchanged || "—"}</td>
+                      <td style={{ ...c2, minWidth: 130 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "flex-end" }}>
+                          <div style={{ width: 60, height: 6, borderRadius: 999, background: "#f1f5f9" }}><div style={{ width: Math.min(100, rate) + "%", height: "100%", borderRadius: 999, background: rc }} /></div>
+                          <b style={{ color: rc, width: 34, textAlign: "right" }}>{rate}%</b>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 
-  const th = { padding: "10px 14px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em", background: "#f8fafc", borderBottom: "1px solid #e2e8f0", whiteSpace: "nowrap", textAlign: "left", position: "sticky", top: 0 };
-  const td = { padding: "10px 14px", fontSize: 12.5, color: "#374151", borderBottom: "1px solid #f1f5f9", verticalAlign: "top" };
-  const chip = (on) => ({ padding: "5px 12px", borderRadius: 999, fontSize: 11.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", border: "1px solid " + (on ? accent : "#e2e8f0"), background: on ? accent + "18" : "white", color: on ? accent : "#64748b" });
   const stat = (label, val, sub) => (
     <div style={{ flex: "1 1 140px", padding: "11px 14px", borderRadius: 12, background: "#f8fafc", border: "1px solid #e2e8f0" }}>
       <div style={{ fontSize: 10, fontWeight: 800, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em" }}>{label}</div>
@@ -378,20 +432,25 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
       {/* controls */}
       <div style={{ padding: "14px 22px 10px", display: "flex", flexDirection: "column", gap: 10, flexShrink: 0 }}>
         <div ref={boxRef} style={{ position: "relative", maxWidth: 560 }}>
-          <input autoFocus value={picked || query}
-            onChange={e => { setPicked(""); setQuery(e.target.value); setOpen(true); }}
+          <input autoFocus value={isAll ? "All products" : (picked || query)}
+            onChange={e => { setIsAll(false); setPicked(""); setQuery(e.target.value); setOpen(true); }}
             onFocus={() => setOpen(true)}
             onKeyDown={e => { if (e.key === "Enter") setOpen(false); }}
             placeholder="🔍 Type a product name — e.g. Ladies Topper, Side Bangs…"
             style={{ width: "100%", boxSizing: "border-box", padding: "11px 14px", borderRadius: 10, border: "1.5px solid " + accent, fontSize: 14, fontFamily: "inherit", outline: "none" }} />
-          {(picked || query) && (
-            <button onClick={() => { setPicked(""); setQuery(""); setOpen(true); }} title="Clear"
+          {(isAll || picked || query) && (
+            <button onClick={() => { setIsAll(false); setPicked(""); setQuery(""); setOpen(true); }} title="Clear"
               style={{ position: "absolute", right: 10, top: 9, border: "none", background: "transparent", fontSize: 18, color: "#94a3b8", cursor: "pointer" }}>×</button>
           )}
-          {open && suggestions.length > 0 && (
+          {open && (
             <div style={{ position: "absolute", top: "calc(100% + 4px)", left: 0, right: 0, zIndex: 10, background: "white", border: "1px solid #e2e8f0", borderRadius: 10, boxShadow: "0 10px 28px rgba(15,23,42,0.16)", maxHeight: 300, overflowY: "auto" }}>
+              <div onClick={() => { setIsAll(true); setPicked(""); setQuery(""); setOpen(false); }}
+                style={{ display: "flex", justifyContent: "space-between", gap: 10, padding: "10px 14px", fontSize: 13, cursor: "pointer", borderBottom: "2px solid #e2e8f0", background: accent + "10" }}>
+                <span style={{ fontWeight: 800, color: accent }}>📦 All products</span>
+                <span style={{ color: "#64748b", fontSize: 11.5, whiteSpace: "nowrap" }}>{products.length} products · see the whole sales &amp; return pattern</span>
+              </div>
               {suggestions.map(p => (
-                <div key={p.name} onClick={() => { setPicked(p.name); setQuery(p.name); setOpen(false); }}
+                <div key={p.name} onClick={() => { setIsAll(false); setPicked(p.name); setQuery(p.name); setOpen(false); }}
                   style={{ display: "flex", justifyContent: "space-between", gap: 10, padding: "9px 14px", fontSize: 13, cursor: "pointer", borderBottom: "1px solid #f1f5f9" }}
                   onMouseEnter={e => e.currentTarget.style.background = "#f8fafc"} onMouseLeave={e => e.currentTarget.style.background = "white"}>
                   <span style={{ fontWeight: 700, color: "#0f172a" }}>{p.name}</span>
@@ -414,7 +473,7 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
         </div>
       </div>
 
-      {q && matchedNames.length > 1 && (
+      {q && matchedNames.length > 1 && !isAll && (
         <div style={{ padding: "0 22px 8px", fontSize: 11.5, color: "#64748b", flexShrink: 0 }}>
           Showing {matchedNames.length} products that contain “{q}”: {matchedNames.slice(0, 6).join(" · ")}{matchedNames.length > 6 ? " …" : ""}
         </div>
@@ -427,6 +486,7 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
             <div style={{ fontSize: 40, marginBottom: 10 }}>📦</div>
             <p style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>Choose a product to see its sales</p>
             <p style={{ margin: "6px 0 0", fontSize: 12.5 }}>Start typing above and pick it from the list. {products.length} products found in this shop.</p>
+            <button onClick={() => setIsAll(true)} style={{ marginTop: 16, padding: "10px 20px", borderRadius: 10, border: "none", background: accent, color: "white", fontWeight: 800, fontSize: 13.5, cursor: "pointer", fontFamily: "inherit", boxShadow: "0 4px 14px " + accent + "55" }}>📦 Show all products</button>
           </div>
         ) : rows.length === 0 ? (
           <div style={{ padding: "70px 20px", textAlign: "center", color: "#94a3b8" }}>
