@@ -1,3 +1,4 @@
+import AddressLines, { addressLines } from "./AddressLines";
 import { useState, useMemo, useRef, useEffect as useEff } from "react";
 import { formatDate } from "../utils";
 import { showAlert, showConfirm } from "./PopupHost";
@@ -3698,7 +3699,7 @@ Thank you for your cooperation and for shopping with ${signOff}.`;
                 + (()=>{
                     const addrs = Array.from(new Set((s._grp||[]).map(x=>(x.address||"").trim()).filter(Boolean)));
                     const rmks = Array.from(new Set((s._grp||[]).map(x=>(x.rem||x.remarks||"").trim()).filter(Boolean)));
-                    return addrs.map(a=>`<div style="font-size:10px;color:#94a3b8;margin-top:3px">📍 ${a}</div>`).join("")
+                    return addrs.map(a=>`<div style="font-size:10px;color:#94a3b8;margin-top:3px">📍 ${addressLines(a).join("<br>")}</div>`).join("")
                       + rmks.map(r=>`<div style="font-size:10px;color:#94a3b8;margin-top:2px;font-style:italic">📝 ${r}</div>`).join("");
                   })()
               : (showItem(s.item)||"—");
@@ -3947,7 +3948,7 @@ Thank you for your cooperation and for shopping with ${signOff}.`;
                                 const rmks = Array.from(new Set((s._grp||[]).map(x=>(x.rem||x.remarks||"").trim()).filter(Boolean)));
                                 return (<>
                                   {addrs.map((a,ai)=>(
-                                    <div key={"a"+ai} style={{fontSize:10,color:"#94a3b8",marginTop:3}}>📍 {a}</div>
+                                    <div key={"a"+ai} style={{fontSize:10,color:"#94a3b8",marginTop:3}}><AddressLines value={a} pin /></div>
                                   ))}
                                   {rmks.map((r,ri)=>(
                                     <div key={"r"+ri} style={{fontSize:10,color:"#94a3b8",marginTop:2,fontStyle:"italic"}}>📝 {r}</div>
@@ -4197,7 +4198,7 @@ Thank you for your cooperation and for shopping with ${signOff}.`;
                           : <>{gs.pay || "—"} · {gs.ful || gs.status || "—"}</>}
                       </div>
                       {gs.address && gs.address.trim() && (
-                        <div style={{ fontSize: 11, color: "#64748b", marginTop: 3 }}><strong>📍 Address:</strong> {gs.address}</div>
+                        <div style={{ fontSize: 11, color: "#64748b", marginTop: 3 }}><strong>📍 Address:</strong><AddressLines value={gs.address} /></div>
                       )}
                       {(gs.rem||gs.remarks) && (gs.rem||gs.remarks).trim() && (
                         <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}><strong>📝 Remarks:</strong> <span style={{fontStyle:"italic"}}>{gs.rem||gs.remarks}</span></div>

@@ -1,3 +1,4 @@
+import AddressLines from "./components/AddressLines";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import ReactDOM from "react-dom";
 import CommandPalette from "./components/CommandPalette";
@@ -11304,7 +11305,7 @@ return(
             {/* address */}
             <div style={{background:"#f8fafc",borderRadius:10,padding:"10px 14px",marginBottom:12}}>
               <p style={{margin:0,fontSize:10,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",letterSpacing:"0.05em",marginBottom:3}}>📍 Address</p>
-              <p style={{margin:0,fontSize:13,color:"#1e293b"}}>{selCustomer.address||"—"}</p>
+              <p style={{margin:0,fontSize:13,color:"#1e293b"}}>{selCustomer.address?<AddressLines value={selCustomer.address}/>:"—"}</p>
             </div>
 
             {/* notes */}
@@ -12381,7 +12382,7 @@ return(
                   )}
                   <div style={{marginTop:4,paddingTop:8,borderTop:"1px solid #f1f5f9"}}>
                     <p style={{margin:"0 0 2px",fontSize:10,fontWeight:700,color:"#94a3b8",textTransform:"uppercase",letterSpacing:"0.06em"}}>📍 Address</p>
-                    <p style={{margin:0,fontSize:12,color:selRow.address?"#374151":"#cbd5e1",lineHeight:1.5}}>{selRow.address||"—"}</p>
+                    <p style={{margin:0,fontSize:12,color:selRow.address?"#374151":"#cbd5e1",lineHeight:1.5}}>{selRow.address?<AddressLines value={selRow.address}/>:"—"}</p>
                   </div>
                   {selRow.destinationCountry&&(
                     <div style={{marginTop:8,paddingTop:8,borderTop:"1px solid #f1f5f9"}}>
@@ -12994,7 +12995,7 @@ const ShopifyImportPanel = ({ shopId, shop, existingSales, onClose, onImport }) 
                   </div>
                   <div style={{ fontSize:11, color:"#64748b" }}>{o.orderNumber} · {o.date} · {o.phone||"no phone"}</div>
                   <div style={{ fontSize:11, color:"#94a3b8", marginTop:2, textTransform:"uppercase" }}>{o.items.map(it=>`${it.name} ×${it.qty}`).join(", ")}</div>
-                  {o.address && <div style={{ fontSize:10, color:"#94a3b8", marginTop:2 }}>📍 {o.address}</div>}
+                  {o.address && <div style={{ fontSize:10, color:"#94a3b8", marginTop:2 }}><AddressLines value={o.address} pin /></div>}
                 </div>
               </label>
             ))}
@@ -21941,7 +21942,7 @@ const CustomersPanel=({customers,search,shop,Badge,setCustomers,user,dbDeleteCus
                 border:"1px solid #f1f5f9",marginBottom:12}}>
                 <p style={{margin:"0 0 3px",fontSize:9,fontWeight:800,color:"#94a3b8",
                   textTransform:"uppercase",letterSpacing:"0.06em"}}>📍 Address</p>
-                <p style={{margin:0,fontSize:13,fontWeight:700,color:"#0f172a"}}>{viewCust.address||"—"}</p>
+                <p style={{margin:0,fontSize:13,fontWeight:700,color:"#0f172a"}}>{viewCust.address?<AddressLines value={viewCust.address}/>:"—"}</p>
               </div>
               {viewCust.notes&&(
                 <div style={{background:"#fffbeb",border:"1px solid #fde68a",borderRadius:10,
