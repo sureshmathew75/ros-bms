@@ -177,8 +177,11 @@ function BridgeView({ shop, shopId, fmt, sales, user }) {
   /* our sales per month — SAME definition as the dashboard: amount − adjustment, refunded sales excluded */
   const oursBy = useMemo(() => {
     const m = {};
+    const today = new Date(); today.setHours(23, 59, 59, 999);
     (sales || []).forEach(s => {
-      const d = parseDate(s.date); if (!d) return;
+      const d = parseDate(s.date);
+      if (!d) { (m.__undated || (m.__undated = [])).push(s.id); return; }
+      if (d > today) (m.__future || (m.__future = [])).push(s.id);
       const k = d.getFullYear() + "-" + pad2(d.getMonth() + 1);
       const o = m[k] || (m[k] = { net: 0, refunded: 0, paidShop: 0, paidDirect: 0 });
       const refunded = (s.ful || s.status) === "REFUNDED";
@@ -193,7 +196,7 @@ function BridgeView({ shop, shopId, fmt, sales, user }) {
 
   const fyList = useMemo(() => {
     const set = new Set();
-    Object.keys(oursBy).forEach(k => set.add(fyOfMonthKey(k)));
+    Object.keys(oursBy).filter(k => !k.startsWith("__")).forEach(k => set.add(fyOfMonthKey(k)));
     Object.keys(bankBy).forEach(k => set.add(fyOfMonthKey(k)));
     const now = new Date(); set.add(now.getMonth() < 3 ? now.getFullYear() - 1 : now.getFullYear());
     return Array.from(set).sort((a, b) => b - a);
@@ -372,6 +375,13 @@ function BridgeView({ shop, shopId, fmt, sales, user }) {
             </table>
           </div>
           <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 8 }}>"Adds up" means opening balance + money in − money out = closing balance. If a month does not add up, the file is probably missing days — download the full month and import again. Months that look cut off are left unticked — tick them only if the file really covers the whole month.</div>
+        </div>
+      )}
+
+      {(oursBy.__future || oursBy.__undated) && (
+        <div style={{ ...card, marginBottom: 12, background: "#fffbeb", borderColor: "#fde68a", color: "#92400e", fontSize: 12.5 }}>
+          ⚠️ {oursBy.__future ? oursBy.__future.length + " sale(s) are dated in the future (" + oursBy.__future.slice(0, 5).join(", ") + (oursBy.__future.length > 5 ? "…" : "") + ") — check the date on those sales. " : ""}
+          {oursBy.__undated ? oursBy.__undated.length + " sale(s) have no readable date (" + oursBy.__undated.slice(0, 5).join(", ") + (oursBy.__undated.length > 5 ? "…" : "") + ") and are not in any month." : ""}
         </div>
       )}
 

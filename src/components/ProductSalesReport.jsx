@@ -16,10 +16,8 @@ export function parseDate(raw) {
   if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
   m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
   if (m) return new Date(+m[3], +m[2] - 1, +m[1]);
-  m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2})$/);
+  m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2})$/);      // day first, with / or - (same rule as the rest of the app)
   if (m) { const y = +m[3]; return new Date(y < 50 ? 2000 + y : 1900 + y, +m[2] - 1, +m[1]); }
-  m = s.match(/^(\d{1,2})-(\d{1,2})-(\d{2})$/);
-  if (m) { const y = +m[3]; return new Date(y < 50 ? 2000 + y : 1900 + y, +m[1] - 1, +m[2]); }
   return null;
 }
 export const fmtD = (d) => d ? String(d.getDate()).padStart(2, "0") + "/" + String(d.getMonth() + 1).padStart(2, "0") + "/" + String(d.getFullYear()).slice(-2) : "—";
