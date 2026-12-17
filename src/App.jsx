@@ -8,6 +8,7 @@ import BankPayoutsPanel from "./components/BankPayoutsPanel";
 import ContractPayoutsPanel from "./components/ContractPayoutsPanel";
 import ROS_INDIA_LOGO from "./ros-india-logo.png";   // registered-brand ROS INDIA logo (replaces the old L_IND everywhere)
 import InvoicesPanel from "./components/InvoicesPanel";
+import CompareShops from "./components/CompareShops";
 import LogisticsPanel from "./components/LogisticsPanel";
 import ProductsPanel from "./components/ProductsPanel";
 import ExplainShortModal from "./components/StockShortModal";
@@ -845,6 +846,7 @@ const ShopSelector=({onSelect,user,onLogout,onOpenSettings,salesData={}})=>{
   const [cmd,setCmd]=useState(false);
   const [statHov,setStatHov]=useState(null);
   const [showAudit,setShowAudit]=useState(false);
+  const [showCompare,setShowCompare]=useState(false);
   const [isMobile,setIsMobile]=useState(()=>window.innerWidth<768);
   const shopCardRefs=useRef({});
   // shopStats computed directly from salesData prop
@@ -929,6 +931,15 @@ const ShopSelector=({onSelect,user,onLogout,onOpenSettings,salesData={}})=>{
           {!isMobile&&<button onClick={()=>setCmd(true)} style={{display:"flex",alignItems:"center",gap:8,background:"#f8fafc",border:"1px solid #e2e8f0",borderRadius:10,padding:"7px 16px",color:"#64748b",fontSize:13,cursor:"pointer",fontFamily:"inherit"}}>
             🔍 Search… <kbd style={{background:"#e2e8f0",borderRadius:4,padding:"1px 7px",fontSize:11,marginLeft:4}}>/</kbd>
           </button>}
+          {(user?.role==="superadmin"||user?.role==="admin")&&(
+            <button onClick={()=>setShowCompare(true)}
+              style={{display:"flex",alignItems:"center",gap:6,padding:isMobile?"7px 10px":"7px 14px",
+                background:"#4f46e5",border:"none",
+                borderRadius:10,cursor:"pointer",color:"white",fontSize:12,fontWeight:700,
+                fontFamily:"inherit"}}>
+              📊{!isMobile&&" Compare shops"}
+            </button>
+          )}
           {user?.id==="suresh"&&(
             <button onClick={()=>setShowAudit(true)}
               style={{display:"flex",alignItems:"center",gap:6,padding:isMobile?"7px 10px":"7px 14px",
@@ -1248,6 +1259,9 @@ const ShopSelector=({onSelect,user,onLogout,onOpenSettings,salesData={}})=>{
 <CommandPalette cmd={cmd} setCmd={setCmd} />
 {showAudit && (
   <AuditPanel salesData={salesData} onClose={()=>setShowAudit(false)} onGoToShop={(sid)=>{ setShowAudit(false); onSelect(sid); }} />
+)}
+{showCompare && (
+  <CompareShops shops={SHOPS} salesData={salesData} loadReturns={dbLoadReturns} fmt={fmt} onClose={()=>setShowCompare(false)} />
 )}
 </div>
 );

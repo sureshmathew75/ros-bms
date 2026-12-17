@@ -8,8 +8,8 @@ import { useState, useMemo, useRef, useEffect } from "react";
    so they are not counted again — an order is counted once, on its first sale.
    ───────────────────────────────────────────────────────────────────────── */
 
-const localISO = (dt) => dt.getFullYear() + "-" + String(dt.getMonth() + 1).padStart(2, "0") + "-" + String(dt.getDate()).padStart(2, "0");
-function parseDate(raw) {
+export const localISO = (dt) => dt.getFullYear() + "-" + String(dt.getMonth() + 1).padStart(2, "0") + "-" + String(dt.getDate()).padStart(2, "0");
+export function parseDate(raw) {
   if (!raw) return null;
   const s = String(raw).trim();
   let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -22,12 +22,12 @@ function parseDate(raw) {
   if (m) { const y = +m[3]; return new Date(y < 50 ? 2000 + y : 1900 + y, +m[1] - 1, +m[2]); }
   return null;
 }
-const fmtD = (d) => d ? String(d.getDate()).padStart(2, "0") + "/" + String(d.getMonth() + 1).padStart(2, "0") + "/" + String(d.getFullYear()).slice(-2) : "—";
+export const fmtD = (d) => d ? String(d.getDate()).padStart(2, "0") + "/" + String(d.getMonth() + 1).padStart(2, "0") + "/" + String(d.getFullYear()).slice(-2) : "—";
 const cleanName = (n) => String(n || "").replace(/\(\s*x\s*\d+\s*\)\s*$/i, "").replace(/\s+/g, " ").trim().toUpperCase();
-const last10 = (p) => String(p || "").replace(/\D/g, "").slice(-10);
+export const last10 = (p) => String(p || "").replace(/\D/g, "").slice(-10);
 
 /* The product lines of one sale: [{ name, qty, price }]  (price = unit price, 0 when unknown) */
-function linesOf(s) {
+export function linesOf(s) {
   if (Array.isArray(s.saleLines) && s.saleLines.length) {
     return s.saleLines.map(l => ({ name: cleanName(l.name), qty: Number(l.qty) || 1, price: Number(l.price) || 0 })).filter(l => l.name);
   }
@@ -42,6 +42,63 @@ function linesOf(s) {
     }).filter(l => l.name);
   }
   return [{ name: cleanName(txt), qty: parseFloat(s.qty) || 1, price: 0 }];
+}
+
+/* Every line of every order (counted once per order). Pure function — also used by the Compare-shops view. */
+export function buildOrderLines(sales, returns, inferType, getGroup) {
+  const out = [];
+  const toOrder = {};                                  // any payment's id -> the sale that holds the order's items
+  const ORDER_RET = ["RTRN REQSTD", "RETRN RCVD", "RETURN RQSTD", "RETURN RCVD", "REFUNDED", "EXCHANGED", "RETURN_RECEIVED", "EXCHANGE_REFUND"];
+  (sales || []).forEach(s => {
+    const type = inferType ? inferType(s) : "FULL";
+    const grp = getGroup ? (getGroup(s) || [s]) : [s];
+    if ((type === "PART" || type === "FINAL") && grp.some(x => x.id !== s.id && inferType && inferType(x) === "ADVANCE")) return;
+    const lines = linesOf(s);
+    if (!lines.length) return;
+    grp.forEach(x => { toOrder[x.id] = s.id; });
+    toOrder[s.id] = s.id;
+  });
+  const retsBy = {};
+  (returns || []).forEach(r => {
+    if (!r || !r.saleId || String(r.status || "").toUpperCase() === "RETURN_EXPIRED") return;
+    const k = toOrder[r.saleId] || r.saleId;
+    (retsBy[k] || (retsBy[k] = [])).push(r);
+  });
+  (sales || []).forEach(s => {
+    const type = inferType ? inferType(s) : "FULL";
+    const grp = getGroup ? (getGroup(s) || [s]) : [s];
+    if ((type === "PART" || type === "FINAL") && grp.some(x => x.id !== s.id && inferType && inferType(x) === "ADVANCE")) return;
+    const lines = linesOf(s);
+    if (!lines.length) return;
+    const received = grp.length > 1 ? grp.reduce((a, x) => a + (Number(x.amount) || 0), 0) : (Number(s.amount) || 0);
+    const d = parseDate(s.date);
+    // Despatch date: this sale's own, else any payment of the same order (the parcel goes out once for the whole order)
+    const sentRaw = s.sentDate || (grp.find(x => x.sentDate) || {}).sentDate || "";
+    const sent = parseDate(sentRaw);
+    const status = String(s.ful || s.status || "PENDING").toUpperCase();
+    // Order-level outcome (looks at every payment of the order and at any linked return case)
+    const sts = grp.map(x => String(x.ful || x.status || "PENDING").toUpperCase());
+    const rets = retsBy[s.id] || [];
+    const refunded = sts.includes("REFUNDED") || rets.some(r => ["REFUNDED", "EXCHANGE_REFUND"].includes(r.status));
+    const exchanged = !refunded && (sts.includes("EXCHANGED") || rets.some(r => r.status === "EXCHANGED"));
+    const returned = refunded || exchanged || sts.some(x => ORDER_RET.includes(x)) || rets.length > 0;
+    const refundValue = refunded
+      ? (grp.reduce((a, x) => a + Math.max(Number(x.adjAmt) || 0, Number(x.refundAmt) || 0), 0) || rets.reduce((a, r) => a + (Number(r.refundAmount) || 0), 0))
+      : 0;
+    const despatched = !!(sent || grp.some(x => x.sentDate || x.trackingNo) || sts.some(x => x && x !== "PENDING"));
+    lines.forEach(l => {
+      const value = l.price > 0 ? l.price * l.qty : (lines.length === 1 ? received : 0);
+      out.push({
+        key: s.id + "|" + l.name, id: s.id, date: d, sent, customer: s.customer || "—", phone: s.phone || s.contact || "",
+        product: l.name, qty: l.qty, value, known: value > 0, received, multi: lines.length > 1,
+        kind: type, status, pay: s.pay || "",
+        refunded, exchanged, returned, despatched, refundValue,
+        // The state shown in the order-journey bar (one per line)
+        stage: refunded ? "refunded" : exchanged ? "exchanged" : returned ? "returning" : despatched ? "despatched" : "awaiting",
+      });
+    });
+  });
+  return out;
 }
 
 const PERIODS = [["lifetime", "Lifetime"], ["year", "This year"], ["month", "This month"], ["custom", "Custom dates"]];
@@ -71,61 +128,7 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
   const money = (n) => (fmt ? fmt(shopId, Number(n) || 0) : (shop?.symbol || "") + (Number(n) || 0).toLocaleString());
 
   /* Every line of every order (counted once per order) */
-  const allLines = useMemo(() => {
-    const out = [];
-    const toOrder = {};                                  // any payment's id -> the sale that holds the order's items
-    const ORDER_RET = ["RTRN REQSTD", "RETRN RCVD", "RETURN RQSTD", "RETURN RCVD", "REFUNDED", "EXCHANGED", "RETURN_RECEIVED", "EXCHANGE_REFUND"];
-    (sales || []).forEach(s => {
-      const type = inferType ? inferType(s) : "FULL";
-      const grp = getGroup ? (getGroup(s) || [s]) : [s];
-      if ((type === "PART" || type === "FINAL") && grp.some(x => x.id !== s.id && inferType && inferType(x) === "ADVANCE")) return;
-      const lines = linesOf(s);
-      if (!lines.length) return;
-      grp.forEach(x => { toOrder[x.id] = s.id; });
-      toOrder[s.id] = s.id;
-    });
-    const retsBy = {};
-    (returns || []).forEach(r => {
-      if (!r || !r.saleId || String(r.status || "").toUpperCase() === "RETURN_EXPIRED") return;
-      const k = toOrder[r.saleId] || r.saleId;
-      (retsBy[k] || (retsBy[k] = [])).push(r);
-    });
-    (sales || []).forEach(s => {
-      const type = inferType ? inferType(s) : "FULL";
-      const grp = getGroup ? (getGroup(s) || [s]) : [s];
-      if ((type === "PART" || type === "FINAL") && grp.some(x => x.id !== s.id && inferType && inferType(x) === "ADVANCE")) return;
-      const lines = linesOf(s);
-      if (!lines.length) return;
-      const received = grp.length > 1 ? grp.reduce((a, x) => a + (Number(x.amount) || 0), 0) : (Number(s.amount) || 0);
-      const d = parseDate(s.date);
-      // Despatch date: this sale's own, else any payment of the same order (the parcel goes out once for the whole order)
-      const sentRaw = s.sentDate || (grp.find(x => x.sentDate) || {}).sentDate || "";
-      const sent = parseDate(sentRaw);
-      const status = String(s.ful || s.status || "PENDING").toUpperCase();
-      // Order-level outcome (looks at every payment of the order and at any linked return case)
-      const sts = grp.map(x => String(x.ful || x.status || "PENDING").toUpperCase());
-      const rets = retsBy[s.id] || [];
-      const refunded = sts.includes("REFUNDED") || rets.some(r => ["REFUNDED", "EXCHANGE_REFUND"].includes(r.status));
-      const exchanged = !refunded && (sts.includes("EXCHANGED") || rets.some(r => r.status === "EXCHANGED"));
-      const returned = refunded || exchanged || sts.some(x => ORDER_RET.includes(x)) || rets.length > 0;
-      const refundValue = refunded
-        ? (grp.reduce((a, x) => a + Math.max(Number(x.adjAmt) || 0, Number(x.refundAmt) || 0), 0) || rets.reduce((a, r) => a + (Number(r.refundAmount) || 0), 0))
-        : 0;
-      const despatched = !!(sent || grp.some(x => x.sentDate || x.trackingNo) || sts.some(x => x && x !== "PENDING"));
-      lines.forEach(l => {
-        const value = l.price > 0 ? l.price * l.qty : (lines.length === 1 ? received : 0);
-        out.push({
-          key: s.id + "|" + l.name, id: s.id, date: d, sent, customer: s.customer || "—", phone: s.phone || s.contact || "",
-          product: l.name, qty: l.qty, value, known: value > 0, received, multi: lines.length > 1,
-          kind: type, status, pay: s.pay || "",
-          refunded, exchanged, returned, despatched, refundValue,
-          // The state shown in the order-journey bar (one per line)
-          stage: refunded ? "refunded" : exchanged ? "exchanged" : returned ? "returning" : despatched ? "despatched" : "awaiting",
-        });
-      });
-    });
-    return out;
-  }, [sales, returns]);
+  const allLines = useMemo(() => buildOrderLines(sales, returns, inferType, getGroup), [sales, returns]);
 
   /* Product list for the picker: name → qty sold, newest sale first when counts tie */
   const products = useMemo(() => {
@@ -175,7 +178,7 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
   /* Dashboard numbers (per order line of the chosen product) */
   const dash = useMemo(() => {
     const c = { sold: 0, despatched: 0, awaiting: 0, returned: 0, returnedQty: 0, refunded: 0, exchanged: 0, returning: 0, refundValue: 0, keptQty: 0 };
-    const seenRefund = new Set(), seenOrderRet = new Set();
+    const seenRefund = new Set();
     const months = {}, byProduct = {}, byCust = {};
     rows.forEach(r => {
       c.sold += r.qty;
@@ -427,13 +430,6 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
     </div>
   );
 
-  const stat = (label, val, sub) => (
-    <div style={{ flex: "1 1 140px", padding: "11px 14px", borderRadius: 12, background: "#f8fafc", border: "1px solid #e2e8f0" }}>
-      <div style={{ fontSize: 10, fontWeight: 800, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em" }}>{label}</div>
-      <div style={{ fontSize: 19, fontWeight: 900, color: "#0f172a", marginTop: 2 }}>{val}</div>
-      {sub && <div style={{ fontSize: 10.5, color: "#94a3b8", marginTop: 1 }}>{sub}</div>}
-    </div>
-  );
   const kindStyle = { FULL: ["#16a34a", "Full"], ADVANCE: ["#2563eb", "Advance"], PART: ["#f97316", "Part"], FINAL: ["#ec4899", "Final"] };
 
   return (
