@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
 
 /* ─────────────────────────────────────────────────────────────────────────
    PRODUCT SALES REPORT  (opened from Sales → "📦 By Product")
@@ -55,6 +55,16 @@ export default function ProductSalesReport({ sales = [], shop, shopId, fmt, acce
   const [hideRefunded, setHideRefunded] = useState(false);
   const [newestFirst, setNewestFirst] = useState(true);
   const [open, setOpen] = useState(false);
+  const boxRef = useRef(null);
+  // Close the suggestion list when clicking anywhere else, or pressing Esc, so it never covers the report
+  useEffect(() => {
+    if (!open) return undefined;
+    const away = (e) => { if (boxRef.current && !boxRef.current.contains(e.target)) setOpen(false); };
+    const esc = (e) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
   const money = (n) => (fmt ? fmt(shopId, Number(n) || 0) : (shop?.symbol || "") + (Number(n) || 0).toLocaleString());
 
   /* Every line of every order (counted once per order) */
@@ -168,10 +178,11 @@ export default function ProductSalesReport({ sales = [], shop, shopId, fmt, acce
 
       {/* controls */}
       <div style={{ padding: "14px 22px 10px", display: "flex", flexDirection: "column", gap: 10, flexShrink: 0 }}>
-        <div style={{ position: "relative", maxWidth: 560 }}>
+        <div ref={boxRef} style={{ position: "relative", maxWidth: 560 }}>
           <input autoFocus value={picked || query}
             onChange={e => { setPicked(""); setQuery(e.target.value); setOpen(true); }}
             onFocus={() => setOpen(true)}
+            onKeyDown={e => { if (e.key === "Enter") setOpen(false); }}
             placeholder="🔍 Type a product name — e.g. Ladies Topper, Side Bangs…"
             style={{ width: "100%", boxSizing: "border-box", padding: "11px 14px", borderRadius: 10, border: "1.5px solid " + accent, fontSize: 14, fontFamily: "inherit", outline: "none" }} />
           {(picked || query) && (
