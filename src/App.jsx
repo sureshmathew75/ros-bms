@@ -1,3 +1,4 @@
+import { loadStockDividers, saveStockDivider, deleteStockDivider, moveStockDivider } from "./stockDividers";
 import AddressLines from "./components/AddressLines";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import ReactDOM from "react-dom";
@@ -13780,6 +13781,17 @@ const InventoryPage = ({ shopId, shop, user, sales, returns=[], setReturns, onEd
   const [loading, setLoading] = React.useState(true);
   const [selectedItemId, setSelectedItemId] = React.useState(null);
   const [showAddItem, setShowAddItem] = React.useState(false);
+  const [dividers, setDividers] = React.useState([]); // /* stock-bars */ admin-added category bars (title above a product)
+  React.useEffect(() => { let on = true; loadStockDividers(shopId).then(r => { if (on) setDividers(r || []); }).catch(() => {}); return () => { on = false; }; }, [shopId]);
+  const _barFail = () => showAlert("Couldn't save — please check your connection and try again.");
+  const saveBar = async (beforeId, title) => {
+    try { const row = { shop_id: shopId, before_item_id: String(beforeId), title }; await saveStockDivider(row);
+      setDividers(p => [...p.filter(d => String(d.before_item_id) !== String(beforeId)), row]); return true; } catch (e) { _barFail(); return false; } };
+  const removeBar = async (beforeId) => {
+    try { await deleteStockDivider(shopId, String(beforeId)); setDividers(p => p.filter(d => String(d.before_item_id) !== String(beforeId))); } catch (e) { _barFail(); } };
+  const moveBar = async (fromId, toId) => {
+    try { await moveStockDivider(shopId, String(fromId), String(toId));
+      setDividers(p => p.map(d => String(d.before_item_id) === String(fromId) ? { ...d, before_item_id: String(toId) } : d)); } catch (e) { _barFail(); } };
   const [showManageItems, setShowManageItems] = React.useState(false); // admin-only "Manage Items" settings panel — add/rename/delete tracked items, kept away from the daily sheet
   const [restockFor, setRestockFor] = React.useState(null); // {id, name} | null
   const [soldFor, setSoldFor] = React.useState(null); // {id, name} | null — Log Sale modal
@@ -14367,6 +14379,10 @@ const InventoryPage = ({ shopId, shop, user, sales, returns=[], setReturns, onEd
           onLogSale={(item)=>setSoldFor({id:item.id,name:item.name})}
           onRestock={isAdmin ? (item)=>setRestockFor({id:item.id,name:item.name}) : null}
           onSetStock={isAdmin ? setStockQuickly : null}
+          dividers={dividers}
+          onSaveDivider={isAdmin ? saveBar : null}
+          onRemoveDivider={isAdmin ? removeBar : null}
+          onMoveDivider={isAdmin ? moveBar : null}
           onRenameItem={isAdmin ? async(itemId, name)=>{
             const ok = await dbUpdateInventoryItem(shopId, itemId, { name });
             if (ok) load();
@@ -14622,6 +14638,7 @@ function rectOf(el) {
 
 const StockSheetView = ({ items, movements, shop, sheetMonth, setSheetMonth, onLogSale, onRestock, onSetStock, onSelectItem, fmtDate, returnedStock = [], shortByItem = {}, onExplainShort = null, onExplainCorrection = null, moveRights = null,
   sectionLabel = "Fresh Stock", sectionIcon = "📦", includeReturnedStock = true,
+  dividers = [], onSaveDivider = null, onRemoveDivider = null, onMoveDivider = null,
   onReorderItems = null, onRenameItem = null }) => {
   /* stock-rename */
   const [renameId, setRenameId] = React.useState(null);
@@ -14744,6 +14761,40 @@ const StockSheetView = ({ items, movements, shop, sheetMonth, setSheetMonth, onL
     onReorderItems(ids);
   };
   const stickyCell = { position:"sticky", padding:"10px 10px", borderBottom:"1px solid #f1f5f9" };
+  /* stock-bars */
+  /* stock-bars-v2 */
+  // A thin separator line sits directly above one product (theme colour, no title).
+  // Admin adds / moves / removes separators in Arrange mode.
+  const barRow = (item) => {
+    const bar = dividers.find(d => String(d.before_item_id) === String(item.id));
+    if (!bar) return null;
+    const ids = rows.map(r => String(r.item.id));
+    const hasBar = (id) => dividers.some(d => String(d.before_item_id) === id);
+    const at = ids.indexOf(String(item.id));
+    const free = (dir) => { for (let j = at + dir; j >= 0 && j < ids.length; j += dir) if (!hasBar(ids[j])) return ids[j]; return null; };
+    const up = free(-1), down = free(1);
+    const bg = shop.accent || "#0f172a";
+    const mini = (dis) => ({ border:"1px solid rgba(255,255,255,.55)", background:"rgba(255,255,255,.18)", color:"white", borderRadius:5, minWidth:22, height:18, padding:"0 5px", fontSize:10, lineHeight:1, cursor:dis?"default":"pointer", opacity:dis?0.4:1, fontFamily:"inherit" });
+    if (!(arrangeOn && onMoveDivider)) {
+      return (
+        <tr key={"bar-" + item.id} className="stk-bar">
+          <td colSpan={6 + days.length} style={{ padding:0, height:5, lineHeight:0, fontSize:0, background:bg }}/>
+        </tr>
+      );
+    }
+    return (
+      <tr key={"bar-" + item.id} className="stk-bar">
+        <td colSpan={6} style={{ position:"sticky", left:0, zIndex:2, padding:"3px 10px", background:bg, lineHeight:1 }}>
+          <div style={{ display:"flex", alignItems:"center", gap:6, justifyContent:"flex-end" }}>
+            <button title="Move separator up" disabled={!up} onClick={()=>up && onMoveDivider(item.id, up)} style={mini(!up)}>▲</button>
+            <button title="Move separator down" disabled={!down} onClick={()=>down && onMoveDivider(item.id, down)} style={mini(!down)}>▼</button>
+            <button title="Remove separator" onClick={()=>onRemoveDivider(item.id)} style={mini(false)}>🗑</button>
+          </div>
+        </td>
+        <td colSpan={days.length} style={{ background:bg, padding:0 }}/>
+      </tr>
+    );
+  };
 
   return (
     <div>
@@ -14764,7 +14815,7 @@ const StockSheetView = ({ items, movements, shop, sheetMonth, setSheetMonth, onL
               {arrange ? "✓ Done Arranging" : "↕ Arrange Products"}
             </button>
           )}
-          <button onClick={()=>printStockSheet(rows, monthLabel, shop, fmtDate, returnedStock, sectionLabel, sectionIcon, includeReturnedStock)} className="stk-b3d"
+          <button onClick={()=>printStockSheet(rows, monthLabel, shop, fmtDate, returnedStock, sectionLabel, sectionIcon, includeReturnedStock, dividers)} className="stk-b3d"
             style={{ ...stkKey("#334155", "#f8fafc", "#cbd5e1"), padding:"8px 14px", fontSize:12.5, fontWeight:700 }}>
             🖨️ Print / Export PDF
           </button>
@@ -14813,7 +14864,9 @@ const StockSheetView = ({ items, movements, shop, sheetMonth, setSheetMonth, onL
                 {catRows.map(({ item, cells, openingBalance, soldThisMonth, addedThisMonth, correctedThisMonth, closingBalance, monthMoves }, ridx) => {
               const rowBg = ridx % 2 ? "#f6f9fc" : "white";
               return (
-                <tr key={item.id} data-item-id={item.id}
+                <React.Fragment key={item.id}>
+                {barRow(item)}
+                <tr data-item-id={item.id}
                   className={"stk-row" + (dragId === item.id ? " stk-dragging" : "") + (dropMark && dropMark.id === item.id ? (dropMark.pos === "before" ? " stk-drop-before" : " stk-drop-after") : "")}
                   onDragOver={arrangeOn && dragId ? (e) => {
                     e.preventDefault();
@@ -14846,6 +14899,11 @@ const StockSheetView = ({ items, movements, shop, sheetMonth, setSheetMonth, onL
                           <button className="stk-b3d" disabled={ridx === 0} title="Move up" onClick={()=>moveItem(catRows, ridx, -1)} style={stkArrow(ridx === 0)}>▲</button>
                           <button className="stk-b3d" disabled={ridx === catRows.length-1} title="Move down" onClick={()=>moveItem(catRows, ridx, 1)} style={stkArrow(ridx === catRows.length-1)}>▼</button>
                           </span>
+                          {onSaveDivider && !dividers.some(d => String(d.before_item_id) === String(item.id)) && (
+                            <button className="stk-b3d" title="Add a separator line above this product"
+                              onClick={async()=>{ await onSaveDivider(item.id, ""); }}
+                              style={{ padding:"3px 8px", borderRadius:7, border:"1px dashed #94a3b8", background:"white", color:"#475569", fontSize:10.5, fontWeight:700, cursor:"pointer", fontFamily:"inherit", whiteSpace:"nowrap" }}>➕ Separator</button>
+                          )}
                         </span>
                       )}
                       {renameId === item.id ? (
@@ -14987,6 +15045,7 @@ const StockSheetView = ({ items, movements, shop, sheetMonth, setSheetMonth, onL
                     );
                   })}
                 </tr>
+                </React.Fragment>
               );
                 })}
               </React.Fragment>
@@ -15168,7 +15227,7 @@ const MonthMovementsPopover = ({ item, type, anchor, monthLabel, moves, fmtDate,
 // split by item type in the data model, so `includeReturnedStock` is only
 // true for Hair Stock's printout — showing the same combined return count
 // on a Clothes printout too would misleadingly imply it's clothes-only.
-function printStockSheet(rows, monthLabel, shop, fmtDate, returnedStock = [], sectionLabel = "Fresh Stock", sectionIcon = "📦", includeReturnedStock = true) {
+function printStockSheet(rows, monthLabel, shop, fmtDate, returnedStock = [], sectionLabel = "Fresh Stock", sectionIcon = "📦", includeReturnedStock = true, dividers = []) {
   const w = window.open("", "_blank");
   if (!w) return;
 
@@ -15192,7 +15251,12 @@ function printStockSheet(rows, monthLabel, shop, fmtDate, returnedStock = [], se
     || `<tr><td colspan="2" style="color:#94a3b8">No returned stock currently in office.</td></tr>`;
 
   // One flat list, in the same order as the on-screen sheet.
+  const _printBar = (item) => {
+    const b = dividers.find(d => String(d.before_item_id) === String(item.id));
+    return b ? '<tr><td colspan="5" style="padding:0;height:4px;line-height:0;font-size:0;background:' + ((shop && shop.accent) || "#1e293b") + ';border:0"></td></tr>' : "";
+  };
   const summaryRows = rows.map(({ item, openingBalance, addedThisMonth, soldThisMonth, closingBalance }) =>
+    _printBar(item) +
     `<tr><td style="text-align:left;font-weight:700">${(item.name||"").toUpperCase()}</td><td>${openingBalance}</td><td>${addedThisMonth||"—"}</td><td>${soldThisMonth||"—"}</td><td style="font-weight:800">${closingBalance}</td></tr>`
   ).join("");
 
@@ -15245,6 +15309,7 @@ function printStockSheet(rows, monthLabel, shop, fmtDate, returnedStock = [], se
       table{width:100%;border-collapse:collapse;font-size:11px;}
       th,td{border:1px solid #e2e8f0;padding:6px 8px;text-align:center;}
       th{background:#f8fafc;font-size:10px;text-transform:uppercase;letter-spacing:0.03em;}
+      body{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
     </style></head><body>
     <h1>${sectionIcon} ${sectionLabel} Sheet${shop?.name?" — "+shop.name:""}</h1>
     <p>${monthLabel} · printed ${new Date().toLocaleString("en-GB")}</p>
