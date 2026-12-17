@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useRef } from "react";
-import { parseDate, fmtD } from "./ProductSalesReport";
+import { parseDate, fmtD, resolveSaleDateInfo } from "./ProductSalesReport";
 import { loadBankMonths, saveBankMonths } from "../bankMonthly";
 
 /* ─────────────────────────────────────────────────────────────────────────
@@ -151,6 +151,7 @@ function BridgeView({ shop, shopId, fmt, sales, user }) {
   const [msg, setMsg] = useState("");
   const [fy, setFy] = useState(null);
   const [detail, setDetail] = useState(false);
+  const [showDates, setShowDates] = useState(false);
   const fileRef = useRef(null);
 
   const reload = () => {
@@ -179,9 +180,11 @@ function BridgeView({ shop, shopId, fmt, sales, user }) {
     const m = {};
     const today = new Date(); today.setHours(23, 59, 59, 999);
     (sales || []).forEach(s => {
-      const d = parseDate(s.date);
-      if (!d) { (m.__undated || (m.__undated = [])).push(s.id); return; }
-      if (d > today) (m.__future || (m.__future = [])).push(s.id);
+      const { d, how } = resolveSaleDateInfo(s);
+      if (!d) { (m.__undated || (m.__undated = [])).push({ id: s.id, raw: s.date }); return; }
+      if (how === "swapped") (m.__swapped || (m.__swapped = [])).push({ id: s.id, raw: s.date, used: d });
+      if (how === "outside") (m.__outside || (m.__outside = [])).push({ id: s.id, raw: s.date, used: d });
+      if (d > today) (m.__future || (m.__future = [])).push({ id: s.id, raw: s.date, used: d });
       const k = d.getFullYear() + "-" + pad2(d.getMonth() + 1);
       const o = m[k] || (m[k] = { net: 0, refunded: 0, paidShop: 0, paidDirect: 0 });
       const refunded = (s.ful || s.status) === "REFUNDED";
@@ -378,10 +381,29 @@ function BridgeView({ shop, shopId, fmt, sales, user }) {
         </div>
       )}
 
-      {(oursBy.__future || oursBy.__undated) && (
+      {(oursBy.__future || oursBy.__undated || oursBy.__swapped || oursBy.__outside) && (
         <div style={{ ...card, marginBottom: 12, background: "#fffbeb", borderColor: "#fde68a", color: "#92400e", fontSize: 12.5 }}>
-          ⚠️ {oursBy.__future ? oursBy.__future.length + " sale(s) are dated in the future (" + oursBy.__future.slice(0, 5).join(", ") + (oursBy.__future.length > 5 ? "…" : "") + ") — check the date on those sales. " : ""}
-          {oursBy.__undated ? oursBy.__undated.length + " sale(s) have no readable date (" + oursBy.__undated.slice(0, 5).join(", ") + (oursBy.__undated.length > 5 ? "…" : "") + ") and are not in any month." : ""}
+          {oursBy.__swapped && <div>ℹ️ {oursBy.__swapped.length} sale(s) had the date written month/day — read using the invoice's tax year so they land in the right month.</div>}
+          {oursBy.__outside && <div>⚠️ {oursBy.__outside.length} sale(s) have a date outside their invoice's tax year — counted on the date as written.</div>}
+          {oursBy.__future && <div>⚠️ {oursBy.__future.length} sale(s) are still dated in the future — check the date on those sales.</div>}
+          {oursBy.__undated && <div>⚠️ {oursBy.__undated.length} sale(s) have no readable date and are not in any month.</div>}
+          {(oursBy.__future || oursBy.__undated || oursBy.__outside) && (
+            <>
+              <button onClick={() => setShowDates(v => !v)} style={{ marginTop: 6, padding: "3px 10px", borderRadius: 999, border: "1px solid #fcd34d", background: "white", color: "#92400e", fontSize: 11.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>{showDates ? "Hide" : "Show"} the sales to check</button>
+              {showDates && (
+                <div style={{ marginTop: 8, maxHeight: 220, overflow: "auto", background: "white", borderRadius: 8, border: "1px solid #fde68a" }}>
+                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
+                    <thead><tr><th style={{ textAlign: "left", padding: "5px 8px" }}>Invoice</th><th style={{ textAlign: "left", padding: "5px 8px" }}>Date as stored</th><th style={{ textAlign: "left", padding: "5px 8px" }}>Counted as</th><th style={{ textAlign: "left", padding: "5px 8px" }}>Issue</th></tr></thead>
+                    <tbody>
+                      {[["future", "in the future"], ["outside", "outside invoice year"], ["undated", "no readable date"]].flatMap(([k, label]) => (oursBy["__" + k] || []).slice(0, 40).map(x => (
+                        <tr key={k + x.id}><td style={{ padding: "4px 8px", fontWeight: 700 }}>{x.id}</td><td style={{ padding: "4px 8px", fontFamily: "monospace" }}>{String(x.raw == null || x.raw === "" ? "(empty)" : x.raw)}</td><td style={{ padding: "4px 8px" }}>{x.used ? fmtD(x.used) : "—"}</td><td style={{ padding: "4px 8px" }}>{label}</td></tr>
+                      )))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          )}
         </div>
       )}
 

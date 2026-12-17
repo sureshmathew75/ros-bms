@@ -42,6 +42,46 @@ export function linesOf(s) {
   return [{ name: cleanName(txt), qty: parseFloat(s.qty) || 1, price: 0 }];
 }
 
+/* ── Sale dates ──────────────────────────────────────────────────────────
+   Some older sales have their date written month/day (e.g. 3/28/2026) instead of day/month, which a plain
+   day-first reader pushes into 2027–2028. The invoice number carries the tax year (same rule as the dashboard:
+   ROS34827 → last digit 7 → year 2026/27), so we read the date the way that lands INSIDE that tax year. */
+const invoiceFY = (id) => {
+  const m = String(id || "").match(/^[A-Z]{2,4}(\d{4})(\d)$/);
+  if (!m) return null;
+  const nowY = new Date().getFullYear();
+  let endY = Math.floor(nowY / 10) * 10 + +m[2];
+  if (endY - nowY > 5) endY -= 10;
+  if (nowY - endY > 5) endY += 10;
+  return endY - 1;                                   // tax year start, e.g. 2026 for 2026/27
+};
+const fyOfDate = (d) => (d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1);
+const mkDate = (y, mo, d) => { const x = new Date(y, mo - 1, d); return x.getFullYear() === y && x.getMonth() === mo - 1 && x.getDate() === d ? x : null; };
+function dateCandidates(raw) {
+  const s = String(raw == null ? "" : raw).trim();
+  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) { const d = mkDate(+m[1], +m[2], +m[3]); return d ? [d] : []; }
+  m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2}|\d{4})$/);
+  if (!m) return [];
+  const y = m[3].length === 2 ? (+m[3] < 50 ? 2000 + +m[3] : 1900 + +m[3]) : +m[3];
+  const a = +m[1], b = +m[2], out = [];
+  const dm = mkDate(y, b, a); if (dm) out.push(dm);                         // day / month  (the app's rule)
+  const md = a !== b ? mkDate(y, a, b) : null; if (md) out.push(md);        // month / day
+  return out;
+}
+/* → { d: Date|null, how: "ok" | "swapped" | "outside" | "none" } */
+export function resolveSaleDateInfo(s) {
+  const c = dateCandidates(s && s.date);
+  if (!c.length) return { d: null, how: "none" };
+  const fy = invoiceFY(s && s.id);
+  if (fy == null) return { d: c[0], how: "ok" };
+  const i = c.findIndex(x => fyOfDate(x) === fy);
+  if (i === 0) return { d: c[0], how: "ok" };
+  if (i > 0) return { d: c[i], how: "swapped" };
+  return { d: c[0], how: "outside" };                                       // date is outside the invoice's tax year — kept as written
+}
+export const resolveSaleDate = (s) => resolveSaleDateInfo(s).d;
+
 /* Every line of every order (counted once per order). Pure function — also used by the Compare-shops view. */
 export function buildOrderLines(sales, returns, inferType, getGroup) {
   const out = [];
@@ -69,7 +109,7 @@ export function buildOrderLines(sales, returns, inferType, getGroup) {
     const lines = linesOf(s);
     if (!lines.length) return;
     const received = grp.length > 1 ? grp.reduce((a, x) => a + (Number(x.amount) || 0), 0) : (Number(s.amount) || 0);
-    const d = parseDate(s.date);
+    const d = resolveSaleDate(s);
     // Despatch date: this sale's own, else any payment of the same order (the parcel goes out once for the whole order)
     const sentRaw = s.sentDate || (grp.find(x => x.sentDate) || {}).sentDate || "";
     const sent = parseDate(sentRaw);
