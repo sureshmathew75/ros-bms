@@ -10564,6 +10564,12 @@ return(
                     changes = rest;
                     if (Object.keys(changes).length === 0) return;
                   }
+                  // ROS India: when the bank account is changed, the payment method follows the account
+                  // (SIB 2780 = UPI, SIB 0001 / HDFC / Federal Bank = Bank Transfer)
+                  if (shopId === "ros-india" && changes && "pay" in changes && !("paymentMethod" in changes)) {
+                    const _m = defaultPayMethod(changes.pay);
+                    if (_m) changes = { ...changes, paymentMethod: _m };
+                  }
                   const updated = { ...sale, ...changes };
                   await dbSaveSale(shopId, updated);
                   setSalesData(prev => ({
