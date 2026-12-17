@@ -14778,7 +14778,7 @@ const StockSheetView = ({ items, movements, shop, sheetMonth, setSheetMonth, onL
     if (!(arrangeOn && onMoveDivider)) {
       return (
         <tr key={"bar-" + item.id} className="stk-bar">
-          <td colSpan={6 + days.length} style={{ padding:0, height:5, lineHeight:0, fontSize:0, background:bg }}/>
+          <td colSpan={6 + days.length} style={{ padding:0, height:3, lineHeight:0, fontSize:0, background:bg }}/>
         </tr>
       );
     }
@@ -14919,7 +14919,7 @@ const StockSheetView = ({ items, movements, shop, sheetMonth, setSheetMonth, onL
                         </span>
                       ) : (<>
                         <span style={{ fontWeight:700, fontSize:13, color:"#0f172a", lineHeight:1.3, textTransform:"uppercase" }}>{item.name}</span>
-                        {onRenameItem && (
+                        {onRenameItem && arrangeOn && (
                           <button title="Rename this product" onClick={e=>{ e.stopPropagation(); setRenameId(item.id); setRenameVal(item.name); }}
                             style={{ marginLeft:6, border:"1px solid #e2e8f0", background:"white", color:"#64748b", borderRadius:6, width:22, height:22, cursor:"pointer", fontSize:11, lineHeight:1, padding:0, fontFamily:"inherit" }}>✏️</button>
                         )}
@@ -15253,7 +15253,7 @@ function printStockSheet(rows, monthLabel, shop, fmtDate, returnedStock = [], se
   // One flat list, in the same order as the on-screen sheet.
   const _printBar = (item) => {
     const b = dividers.find(d => String(d.before_item_id) === String(item.id));
-    return b ? '<tr><td colspan="5" style="padding:0;height:4px;line-height:0;font-size:0;background:' + ((shop && shop.accent) || "#1e293b") + ';border:0"></td></tr>' : "";
+    return b ? '<tr><td colspan="5" style="padding:0;height:3px;line-height:0;font-size:0;background:' + ((shop && shop.accent) || "#1e293b") + ';border:0"></td></tr>' : "";
   };
   const summaryRows = rows.map(({ item, openingBalance, addedThisMonth, soldThisMonth, closingBalance }) =>
     _printBar(item) +
