@@ -235,7 +235,7 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
       "@page{size:A4 landscape;margin:12mm}body{font-family:Arial,sans-serif;color:#1e293b;margin:0;padding:18px}" +
       "h1{margin:0;font-size:18px}p{margin:3px 0;font-size:12px;color:#64748b}" +
       ".st{display:flex;gap:10px;margin:14px 0}.st div{flex:1;border:1px solid #e2e8f0;border-radius:8px;padding:8px 10px;background:#f8fafc}" +
-      ".st b{display:block;font-size:9px;color:#94a3b8;text-transform:uppercase;letter-spacing:.05em}.st span{font-size:16px;font-weight:800}" +
+      ".st b{display:block;font-size:9px;color:#94a3b8;text-transform:uppercase;letter-spacing:.05em}.st span{font-size:16px;font-weight:800}.st i{display:block;font-size:10px;color:#64748b;font-style:normal;margin-top:1px}" +
       "table{width:100%;border-collapse:collapse;font-size:11px}th{background:#f1f5f9;text-align:left;padding:6px 8px;font-size:9.5px;text-transform:uppercase;letter-spacing:.04em;color:#475569;border-bottom:2px solid #cbd5e1}" +
       "td{padding:6px 8px;border-bottom:1px solid #e2e8f0;vertical-align:top}tr{page-break-inside:avoid}.r{text-align:right}.m{font-family:monospace;font-weight:700}.b{font-weight:700;text-transform:uppercase}" +
       ".f{margin-top:12px;font-size:10px;color:#94a3b8;text-align:right}@media print{button{display:none}}</style></head><body>" +
@@ -243,7 +243,7 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
       "<p>" + h(shop?.name || "") + " · " + h(periodTxt) + (hideRefunded ? " · refunded/exchanged hidden" : "") + " · printed " + h(fmtD(new Date())) + "</p>" +
       (many ? "<p>Products included: " + h(matchedNames.join(" · ")) + "</p>" : "") +
       "<div class=st><div><b>Quantity sold</b><span>" + totals.qty + "</span></div><div><b>Orders</b><span>" + totals.orders + "</span></div><div><b>Customers</b><span>" + totals.customers + "</span></div><div><b>Value</b><span>" + h(money(totals.value)) + "</span></div><div><b>First sale</b><span>" + h(fmtD(totals.first)) + "</span></div><div><b>Latest sale</b><span>" + h(fmtD(totals.last)) + "</span></div></div>" +
-      "<div class=st><div><b>Despatched</b><span>" + dash.despatched + "</span></div><div><b>Awaiting despatch</b><span>" + dash.awaiting + "</span></div><div><b>Returned</b><span>" + dash.returnedQty + "</span></div><div><b>Refunded</b><span>" + dash.refunded + (dash.refunded ? " · " + h(money(dash.refundValue)) : "") + "</span></div><div><b>Exchanged</b><span>" + dash.exchanged + "</span></div><div><b>Kept by customers</b><span>" + dash.keptQty + "</span></div></div>" +
+      "<div class=st><div><b>Despatched</b><span>" + dash.despatched + "</span><i>" + pctS(dash.despatched, dash.sold) + " of sold</i></div><div><b>Awaiting despatch</b><span>" + dash.awaiting + "</span><i>" + pctS(dash.awaiting, dash.sold) + " of sold</i></div><div><b>Returned</b><span>" + dash.returnedQty + "</span><i>" + pctS(dash.returnedQty, dash.sold) + " of sold</i></div><div><b>Refunded</b><span>" + dash.refunded + (dash.refunded ? " · " + h(money(dash.refundValue)) : "") + "</span><i>" + pctS(dash.refunded, dash.sold) + " of sold</i></div><div><b>Exchanged</b><span>" + dash.exchanged + "</span><i>" + pctS(dash.exchanged, dash.sold) + " of sold</i></div><div><b>Kept by customers</b><span>" + dash.keptQty + "</span><i>" + pctS(dash.keptQty, dash.sold) + " of sold</i></div></div>" +
       "<table><thead><tr><th>Date</th><th>Despatched</th><th>Invoice</th><th>Customer</th><th>Phone</th>" + (many ? "<th>Product</th>" : "") + "<th class=r>Qty</th><th class=r>Value</th><th>Payment</th><th>Status</th></tr></thead><tbody>" + body + "</tbody></table>" +
       "<div class=f>Each order counted once · value shown only where a price is on record</div>" +
       "<script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>");
@@ -254,16 +254,21 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
   const td = { padding: "10px 14px", fontSize: 12.5, color: "#374151", borderBottom: "1px solid #f1f5f9", verticalAlign: "top" };
   const chip = (on) => ({ padding: "5px 12px", borderRadius: 999, fontSize: 11.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", border: "1px solid " + (on ? accent : "#e2e8f0"), background: on ? accent + "18" : "white", color: on ? accent : "#64748b" });
   const pct = (n, of) => (of > 0 ? Math.round((n / of) * 100) : 0);
-  const card = (icon, label, value, sub, color, bg) => (
+  const pctS = (n, of) => (of > 0 && n > 0 && Math.round((n / of) * 100) === 0 ? "<1%" : pct(n, of) + "%");
+  const card = (icon, label, value, sub, color, bg, pc) => (
     <div style={{ padding: "13px 15px", borderRadius: 14, background: "white", border: "1px solid #e2e8f0", borderTop: "4px solid " + color, boxShadow: "0 2px 10px rgba(15,23,42,0.05)" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
         <span style={{ width: 28, height: 28, borderRadius: 8, background: bg, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 15 }}>{icon}</span>
         <span style={{ fontSize: 10.5, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>{label}</span>
       </div>
-      <div style={{ fontSize: 28, fontWeight: 900, color: "#0f172a", lineHeight: 1.05 }}>{value}</div>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 28, fontWeight: 900, color: "#0f172a", lineHeight: 1.05 }}>{value}</span>
+        {pc && <span title={pc + " of units sold"} style={{ fontSize: 12.5, fontWeight: 800, color: color, background: bg, borderRadius: 999, padding: "2px 8px" }}>{pc}</span>}
+      </div>
       <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 5, minHeight: 16 }}>{sub}</div>
     </div>
   );
+  const pcs = (n, of) => (n > 0 && of > 0 ? <span style={{ fontSize: 10.5, fontWeight: 700, color: "#94a3b8", marginLeft: 5 }}>{pctS(n, of)}</span> : null);
   const panel = (title, note, body) => (
     <div style={{ flex: "1 1 320px", minWidth: 300, padding: "14px 16px", borderRadius: 14, background: "white", border: "1px solid #e2e8f0", boxShadow: "0 2px 10px rgba(15,23,42,0.05)" }}>
       <div style={{ fontSize: 12.5, fontWeight: 800, color: "#0f172a" }}>{title}</div>
@@ -283,18 +288,19 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
           {isAll ? "All " + matchedNames.length + " products" : matchedNames.length > 1 ? matchedNames.length + " products containing “" + q + "”" : (matchedNames[0] || q)} · {dash.sold} sold across {totals.orders} order{totals.orders !== 1 ? "s" : ""}
         </span>
         <span style={{ marginLeft: "auto" }} />
+        <span style={{ fontSize: 11, color: "#94a3b8" }}>% = share of units sold</span>
         <span style={{ fontSize: 11.5, color: "#64748b" }}>
           {totals.customers} customer{totals.customers !== 1 ? "s" : ""} · {fmtD(totals.first)} → {fmtD(totals.last)}
         </span>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12, marginBottom: 12 }}>
         {card("🛒", "Sold", dash.sold, money(totals.value) + (totals.unknown > 0 ? " · some prices missing" : ""), accent, accent + "18")}
-        {card("🚚", "Despatched", dash.despatched, pct(dash.despatched, dash.sold) + "% of sold", "#16a34a", "#dcfce7")}
-        {card("⏳", "Awaiting despatch", dash.awaiting, dash.awaiting ? "paid, not sent yet" : "nothing waiting", "#f59e0b", "#fef3c7")}
-        {card("↩️", "Returned", dash.returnedQty, dash.returning ? dash.returning + " still in progress" : (dash.returnedQty ? "all cases closed" : "no returns"), "#f97316", "#ffedd5")}
-        {card("💰", "Refunded", dash.refunded, dash.refunded ? money(dash.refundValue) + " paid back" : "no refunds", "#dc2626", "#fee2e2")}
-        {card("🔄", "Exchanged", dash.exchanged, dash.exchanged ? "replaced for the customer" : "no exchanges", "#7c3aed", "#ede9fe")}
-        {card("✅", "Kept by customers", dash.keptQty, pct(dash.keptQty, dash.sold) + "% of sold (sold − refunded)", "#0ea5e9", "#e0f2fe")}
+        {card("🚚", "Despatched", dash.despatched, "of units sold", "#16a34a", "#dcfce7", pctS(dash.despatched, dash.sold))}
+        {card("⏳", "Awaiting despatch", dash.awaiting, dash.awaiting ? "paid, not sent yet" : "nothing waiting", "#f59e0b", "#fef3c7", pctS(dash.awaiting, dash.sold))}
+        {card("↩️", "Returned", dash.returnedQty, dash.returning ? dash.returning + " still in progress" : (dash.returnedQty ? "all cases closed" : "no returns"), "#f97316", "#ffedd5", pctS(dash.returnedQty, dash.sold))}
+        {card("💰", "Refunded", dash.refunded, dash.refunded ? money(dash.refundValue) + " paid back" + (totals.unknown === 0 && totals.value > 0 ? " · " + pctS(dash.refundValue, totals.value) + " of sales value" : "") : "no refunds", "#dc2626", "#fee2e2", pctS(dash.refunded, dash.sold))}
+        {card("🔄", "Exchanged", dash.exchanged, dash.exchanged ? "replaced for the customer" : "no exchanges", "#7c3aed", "#ede9fe", pctS(dash.exchanged, dash.sold))}
+        {card("✅", "Kept by customers", dash.keptQty, "sold − refunded", "#0ea5e9", "#e0f2fe", pctS(dash.keptQty, dash.sold))}
       </div>
       <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 14 }}>
         {panel("Order journey", "Where every unit sold ended up", (
@@ -310,35 +316,36 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
                   <span style={{ width: 10, height: 10, borderRadius: 3, background: STAGE[x.k][0], flexShrink: 0 }} />
                   <span style={{ flex: 1 }}>{STAGE[x.k][1]}</span>
                   <b style={{ color: "#0f172a" }}>{x.qty}</b>
-                  <span style={{ color: "#94a3b8", width: 34, textAlign: "right" }}>{pct(x.qty, dash.sold)}%</span>
+                  <span style={{ color: STAGE[x.k][0], fontWeight: 800, width: 38, textAlign: "right" }}>{pctS(x.qty, dash.sold)}</span>
                 </div>
               ))}
             </div>
           </div>
         ))}
-        {panel("Sold per month", "Units sold each month · red part = refunded / exchanged later", (
+        {panel("Sold per month", "Units sold each month and its % of total · red part = refunded / exchanged later", (
           dash.monthList.length === 0 ? <div style={{ fontSize: 12, color: "#94a3b8" }}>No dated sales.</div> : (
             <div style={{ display: "flex", alignItems: "flex-end", gap: 8, height: 130, paddingTop: 16 }}>
               {dash.monthList.map(m => (
-                <div key={m.key} title={m.label + ": " + m.qty + " sold" + (m.back ? ", " + m.back + " refunded/exchanged" : "")}
+                <div key={m.key} title={m.label + ": " + m.qty + " sold (" + pctS(m.qty, dash.sold) + ")" + (m.back ? ", " + m.back + " refunded/exchanged (" + pctS(m.back, m.qty) + ")" : "")}
                   style={{ flex: 1, minWidth: 18, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "flex-end", height: "100%" }}>
                   <span style={{ fontSize: 10.5, fontWeight: 800, color: "#0f172a", marginBottom: 3 }}>{m.qty}</span>
                   <div style={{ width: "100%", maxWidth: 34, height: Math.max(4, (m.qty / maxM) * 84) + "px", borderRadius: "5px 5px 2px 2px", overflow: "hidden", display: "flex", flexDirection: "column-reverse", background: accent }}>
                     {m.back > 0 && <div style={{ height: (m.back / m.qty) * 100 + "%", background: "#dc2626" }} />}
                   </div>
                   <span style={{ fontSize: 9.5, color: "#94a3b8", marginTop: 5, whiteSpace: "nowrap" }}>{m.label}</span>
+                  <span title="share of all units sold" style={{ fontSize: 9.5, fontWeight: 800, color: accent, whiteSpace: "nowrap" }}>{pctS(m.qty, dash.sold)}</span>
                 </div>
               ))}
             </div>
           )
         ))}
-        {panel(matchedNames.length > 1 ? "Top products" : "Top customers", matchedNames.length > 1 ? "Units sold, highest first" : "Who bought the most", (
+        {panel(matchedNames.length > 1 ? "Top products" : "Top customers", matchedNames.length > 1 ? "Units sold and % of all sales, highest first" : "Who bought the most, and % of all sales", (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {(matchedNames.length > 1 ? dash.topProducts : dash.topCustomers).map(x => (
               <div key={x.name}>
                 <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11.5, color: "#334155", marginBottom: 3, gap: 8 }}>
                   <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", textTransform: "uppercase", fontWeight: 600 }}>{x.name}</span>
-                  <b style={{ color: "#0f172a" }}>{x.qty}</b>
+                  <span style={{ whiteSpace: "nowrap" }}><b style={{ color: "#0f172a" }}>{x.qty}</b> <span style={{ color: accent, fontWeight: 800, marginLeft: 4 }}>{pctS(x.qty, dash.sold)}</span></span>
                 </div>
                 <div style={{ height: 7, borderRadius: 999, background: "#f1f5f9" }}>
                   <div style={{ width: (x.qty / maxP) * 100 + "%", height: "100%", borderRadius: 999, background: accent }} />
@@ -353,16 +360,16 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 10 }}>
             <div>
               <div style={{ fontSize: 12.5, fontWeight: 800, color: "#0f172a" }}>Sales &amp; return pattern by product</div>
-              <div style={{ fontSize: 11, color: "#94a3b8" }}>Return rate = units returned ÷ units sold · click a product to open only that one</div>
+              <div style={{ fontSize: 11, color: "#94a3b8" }}>% in each column = share of that product’s units sold · Return rate = returned ÷ sold · click a product to open only that one</div>
             </div>
             <span style={{ marginLeft: "auto" }} />
             <button onClick={() => setPatSort("sold")} style={chip(patSort === "sold")}>Most sold first</button>
             <button onClick={() => setPatSort("rate")} style={chip(patSort === "rate")}>Highest return rate first</button>
           </div>
           <div style={{ maxHeight: 340, overflow: "auto", border: "1px solid #f1f5f9", borderRadius: 10 }}>
-            <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, minWidth: 720 }}>
+            <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, minWidth: 900 }}>
               <thead><tr>
-                {["Product", "Sold", "Despatched", "Awaiting", "Returned", "Refunded", "Exchanged", "Return rate"].map((h2, i) => (
+                {["Product", "Sold", "Share of sales", "Despatched", "Awaiting", "Returned", "Refunded", "Exchanged", "Return rate"].map((h2, i) => (
                   <th key={h2} style={{ ...th, textAlign: i === 0 ? "left" : "right", padding: "8px 12px", fontSize: 10.5 }}>{h2}</th>
                 ))}
               </tr></thead>
@@ -378,11 +385,12 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
                       onMouseEnter={e => e.currentTarget.style.background = "#f8fafc"} onMouseLeave={e => e.currentTarget.style.background = "white"}>
                       <td style={{ ...td, padding: "8px 12px", fontWeight: 700, color: "#0f172a", textTransform: "uppercase" }}>{pr.name}</td>
                       <td style={{ ...c2, fontWeight: 800, color: "#0f172a" }}>{pr.qty}</td>
-                      <td style={{ ...c2, color: "#16a34a" }}>{pr.despatched}</td>
-                      <td style={{ ...c2, color: pr.awaiting ? "#d97706" : "#cbd5e1" }}>{pr.awaiting || "—"}</td>
-                      <td style={{ ...c2, color: pr.returned ? "#ea580c" : "#cbd5e1" }}>{pr.returned || "—"}</td>
-                      <td style={{ ...c2, color: pr.refunded ? "#dc2626" : "#cbd5e1" }}>{pr.refunded || "—"}</td>
-                      <td style={{ ...c2, color: pr.exchanged ? "#7c3aed" : "#cbd5e1" }}>{pr.exchanged || "—"}</td>
+                      <td style={{ ...c2, color: accent, fontWeight: 800 }}>{pctS(pr.qty, dash.sold)}</td>
+                      <td style={{ ...c2, color: "#16a34a" }}>{pr.despatched}{pcs(pr.despatched, pr.qty)}</td>
+                      <td style={{ ...c2, color: pr.awaiting ? "#d97706" : "#cbd5e1" }}>{pr.awaiting || "—"}{pcs(pr.awaiting, pr.qty)}</td>
+                      <td style={{ ...c2, color: pr.returned ? "#ea580c" : "#cbd5e1" }}>{pr.returned || "—"}{pcs(pr.returned, pr.qty)}</td>
+                      <td style={{ ...c2, color: pr.refunded ? "#dc2626" : "#cbd5e1" }}>{pr.refunded || "—"}{pcs(pr.refunded, pr.qty)}</td>
+                      <td style={{ ...c2, color: pr.exchanged ? "#7c3aed" : "#cbd5e1" }}>{pr.exchanged || "—"}{pcs(pr.exchanged, pr.qty)}</td>
                       <td style={{ ...c2, minWidth: 130 }}>
                         <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "flex-end" }}>
                           <div style={{ width: 60, height: 6, borderRadius: 999, background: "#f1f5f9" }}><div style={{ width: Math.min(100, rate) + "%", height: "100%", borderRadius: 999, background: rc }} /></div>
@@ -392,6 +400,25 @@ export default function ProductSalesReport({ sales = [], returns = [], shop, sho
                     </tr>
                   );
                 })}
+                {(() => {
+                  const T = dash.allProducts.reduce((a, x) => ({ qty: a.qty + x.qty, d: a.d + x.despatched, w: a.w + x.awaiting, r: a.r + x.returned, f: a.f + x.refunded, e: a.e + x.exchanged }), { qty: 0, d: 0, w: 0, r: 0, f: 0, e: 0 });
+                  const rate = pct(T.r, T.qty);
+                  const rc = rate >= 30 ? "#dc2626" : rate >= 10 ? "#f97316" : "#16a34a";
+                  const c3 = { ...td, textAlign: "right", padding: "9px 12px", fontWeight: 800, background: "#f8fafc", borderTop: "2px solid #e2e8f0", color: "#0f172a" };
+                  return (
+                    <tr>
+                      <td style={{ ...c3, textAlign: "left" }}>ALL PRODUCTS</td>
+                      <td style={c3}>{T.qty}</td>
+                      <td style={c3}>100%</td>
+                      <td style={c3}>{T.d}{pcs(T.d, T.qty)}</td>
+                      <td style={c3}>{T.w || "—"}{pcs(T.w, T.qty)}</td>
+                      <td style={c3}>{T.r || "—"}{pcs(T.r, T.qty)}</td>
+                      <td style={c3}>{T.f || "—"}{pcs(T.f, T.qty)}</td>
+                      <td style={c3}>{T.e || "—"}{pcs(T.e, T.qty)}</td>
+                      <td style={{ ...c3, color: rc }}>{rate}%</td>
+                    </tr>
+                  );
+                })()}
               </tbody>
             </table>
           </div>
