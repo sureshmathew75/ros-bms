@@ -14733,7 +14733,7 @@ const StockSheetView = ({ items, movements, shop, sheetMonth, setSheetMonth, onL
   // it visually obvious those columns are pinned, like Excel's freeze-pane
   // line.
   const arrangeOn = arrange && !!onReorderItems;
-  const ITEM_W = arrangeOn ? 276 : 190, OPEN_W = 66, ADDED_W = 60, SOLD_W = 60, CLOSE_W = 72, ACTIONS_W = 88;
+  const ITEM_W = arrangeOn ? 340 : 190, OPEN_W = 66, ADDED_W = 60, SOLD_W = 60, CLOSE_W = 72, ACTIONS_W = 88;
   const LEFT_OPEN = ITEM_W, LEFT_ADDED = ITEM_W+OPEN_W, LEFT_SOLD = ITEM_W+OPEN_W+ADDED_W, LEFT_CLOSE = ITEM_W+OPEN_W+ADDED_W+SOLD_W, LEFT_ACTIONS = ITEM_W+OPEN_W+ADDED_W+SOLD_W+CLOSE_W;
   const FROZEN_EDGE = "8px 0 12px -6px rgba(15,23,42,0.30)";
 
@@ -14812,7 +14812,7 @@ const StockSheetView = ({ items, movements, shop, sheetMonth, setSheetMonth, onL
               title="Show ▲ ▼ buttons to change the order of the products"
               style={arrange ? { ...stkKey("white", shop.accent||"#0f172a", "rgba(0,0,0,.2)"), padding:"8px 14px", fontSize:12.5, fontWeight:800 }
                              : { ...stkKey("#334155", "#f8fafc", "#cbd5e1"), padding:"8px 14px", fontSize:12.5, fontWeight:700 }}>
-              {arrange ? "✓ Done Arranging" : "↕ Arrange Products"}
+              {arrange ? "✓ Done Organising" : "↕ Organise Products"}
             </button>
           )}
           <button onClick={()=>printStockSheet(rows, monthLabel, shop, fmtDate, returnedStock, sectionLabel, sectionIcon, includeReturnedStock, dividers)} className="stk-b3d"
@@ -14823,7 +14823,7 @@ const StockSheetView = ({ items, movements, shop, sheetMonth, setSheetMonth, onL
       </div>
 
       <div style={{ fontSize:11, color:"#94a3b8", marginBottom:10 }}>
-        {arrangeOn && <><b style={{color:"#0f172a"}}>Arranging:</b> drag a product by its ⠿ handle and drop it where you want it, or use ▲ ▼ (best on a phone) — saved instantly · <br/></>}
+        {arrangeOn && <><b style={{color:"#0f172a"}}>Organising:</b> drag a product by its ⠿ handle and drop it where you want it, or use ▲ ▼ (best on a phone); ➕ Separator draws a line between groups — saved instantly · <br/></>}
         <span style={{color:"#b91c1c",fontWeight:700}}>S</span> = sold that day · <span style={{color:"#166534",fontWeight:700}}>I</span> = stock added that day · click a tagged day, or the Sold/Added totals, to see who/what · future days are intentionally blank
         <br/>
         <b>Opening</b> = what the month started with · <b>Closing</b> = Opening + Added − Sold, always a plain calculation · this month's Closing becomes next month's Opening automatically · an admin <span style={{color:"#7c3aed",fontWeight:700}}>⚖ correction</span> never changes these numbers — see the item's own History for any correction logged against it
@@ -14881,7 +14881,7 @@ const StockSheetView = ({ items, movements, shop, sheetMonth, setSheetMonth, onL
                   } : undefined}>
                   <td onClick={()=>onSelectItem(item.id)}
                     style={{ ...stickyCell, left:0, zIndex:2, background:rowBg, cursor:"pointer" }}>
-                    <div style={{ display:"flex", alignItems:"center", gap:8 }}>
+                    <div style={{ display:"flex", alignItems:"center", gap:8, flexWrap:"wrap" }}>
                       {arrangeOn && (
                         <span onClick={e=>e.stopPropagation()} style={{ display:"inline-flex", alignItems:"center", gap:5, flexShrink:0 }}>
                           <span draggable className="stk-grip" title="Drag to move this product"
@@ -15390,7 +15390,7 @@ const ManageItemsModal = ({ items, onClose, onAddItem, onRequestDelete, onRename
           <div style={{fontSize:15,fontWeight:800,color:"#0f172a"}}>⚙️ Manage Items</div>
           <button onClick={onClose} style={{border:"none",background:"transparent",color:"#94a3b8",fontSize:18,cursor:"pointer",lineHeight:1}}>✕</button>
         </div>
-        <p style={{fontSize:12,color:"#64748b",margin:"0 0 14px"}}>Add, rename, or delete what you track here — none of this touches stock history. To change the order, use <b>↕ Arrange Products</b> on the Stock Sheet.</p>
+        <p style={{fontSize:12,color:"#64748b",margin:"0 0 14px"}}>Add, rename, or delete what you track here — none of this touches stock history. To change the order, use <b>↕ Organise Products</b> on the Stock Sheet.</p>
 
         <button onClick={onAddItem}
           style={{padding:"10px 0",borderRadius:10,border:"none",background:"#1e293b",color:"white",fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit",marginBottom:16}}>
