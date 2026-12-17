@@ -46,7 +46,7 @@ function linesOf(s) {
 
 const PERIODS = [["lifetime", "Lifetime"], ["year", "This year"], ["month", "This month"], ["custom", "Custom dates"]];
 
-export default function ProductSalesReport({ sales = [], shop, shopId, fmt, accent = "#059669", inferType, getGroup, onClose }) {
+export default function ProductSalesReport({ sales = [], returns = [], shop, shopId, fmt, accent = "#059669", inferType, getGroup, onClose }) {
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState("");          // exact product chosen from the list ("" = use the typed text)
   const [period, setPeriod] = useState("lifetime");
@@ -55,6 +55,7 @@ export default function ProductSalesReport({ sales = [], shop, shopId, fmt, acce
   const [hideRefunded, setHideRefunded] = useState(false);
   const [newestFirst, setNewestFirst] = useState(true);
   const [open, setOpen] = useState(false);
+  const [showDash, setShowDash] = useState(true);
   const boxRef = useRef(null);
   // Close the suggestion list when clicking anywhere else, or pressing Esc, so it never covers the report
   useEffect(() => {
@@ -70,6 +71,23 @@ export default function ProductSalesReport({ sales = [], shop, shopId, fmt, acce
   /* Every line of every order (counted once per order) */
   const allLines = useMemo(() => {
     const out = [];
+    const toOrder = {};                                  // any payment's id -> the sale that holds the order's items
+    const ORDER_RET = ["RTRN REQSTD", "RETRN RCVD", "RETURN RQSTD", "RETURN RCVD", "REFUNDED", "EXCHANGED", "RETURN_RECEIVED", "EXCHANGE_REFUND"];
+    (sales || []).forEach(s => {
+      const type = inferType ? inferType(s) : "FULL";
+      const grp = getGroup ? (getGroup(s) || [s]) : [s];
+      if ((type === "PART" || type === "FINAL") && grp.some(x => x.id !== s.id && inferType && inferType(x) === "ADVANCE")) return;
+      const lines = linesOf(s);
+      if (!lines.length) return;
+      grp.forEach(x => { toOrder[x.id] = s.id; });
+      toOrder[s.id] = s.id;
+    });
+    const retsBy = {};
+    (returns || []).forEach(r => {
+      if (!r || !r.saleId || String(r.status || "").toUpperCase() === "RETURN_EXPIRED") return;
+      const k = toOrder[r.saleId] || r.saleId;
+      (retsBy[k] || (retsBy[k] = [])).push(r);
+    });
     (sales || []).forEach(s => {
       const type = inferType ? inferType(s) : "FULL";
       const grp = getGroup ? (getGroup(s) || [s]) : [s];
@@ -82,17 +100,30 @@ export default function ProductSalesReport({ sales = [], shop, shopId, fmt, acce
       const sentRaw = s.sentDate || (grp.find(x => x.sentDate) || {}).sentDate || "";
       const sent = parseDate(sentRaw);
       const status = String(s.ful || s.status || "PENDING").toUpperCase();
+      // Order-level outcome (looks at every payment of the order and at any linked return case)
+      const sts = grp.map(x => String(x.ful || x.status || "PENDING").toUpperCase());
+      const rets = retsBy[s.id] || [];
+      const refunded = sts.includes("REFUNDED") || rets.some(r => ["REFUNDED", "EXCHANGE_REFUND"].includes(r.status));
+      const exchanged = !refunded && (sts.includes("EXCHANGED") || rets.some(r => r.status === "EXCHANGED"));
+      const returned = refunded || exchanged || sts.some(x => ORDER_RET.includes(x)) || rets.length > 0;
+      const refundValue = refunded
+        ? (grp.reduce((a, x) => a + Math.max(Number(x.adjAmt) || 0, Number(x.refundAmt) || 0), 0) || rets.reduce((a, r) => a + (Number(r.refundAmount) || 0), 0))
+        : 0;
+      const despatched = !!(sent || grp.some(x => x.sentDate || x.trackingNo) || sts.some(x => x && x !== "PENDING"));
       lines.forEach(l => {
         const value = l.price > 0 ? l.price * l.qty : (lines.length === 1 ? received : 0);
         out.push({
           key: s.id + "|" + l.name, id: s.id, date: d, sent, customer: s.customer || "—", phone: s.phone || s.contact || "",
           product: l.name, qty: l.qty, value, known: value > 0, received, multi: lines.length > 1,
-          kind: type, status, refunded: status === "REFUNDED" || status === "EXCHANGED", pay: s.pay || "",
+          kind: type, status, pay: s.pay || "",
+          refunded, exchanged, returned, despatched, refundValue,
+          // The state shown in the order-journey bar (one per line)
+          stage: refunded ? "refunded" : exchanged ? "exchanged" : returned ? "returning" : despatched ? "despatched" : "awaiting",
         });
       });
     });
     return out;
-  }, [sales]);
+  }, [sales, returns]);
 
   /* Product list for the picker: name → qty sold, newest sale first when counts tie */
   const products = useMemo(() => {
@@ -119,7 +150,7 @@ export default function ProductSalesReport({ sales = [], shop, shopId, fmt, acce
   const rows = useMemo(() => {
     if (!q) return [];
     let r = allLines.filter(l => (picked ? l.product === picked : l.product.includes(q)));
-    r = r.filter(l => !(hideRefunded && l.refunded));
+    r = r.filter(l => !(hideRefunded && (l.refunded || l.exchanged)));
     r = r.filter(l => {
       if (win.a && (!l.date || l.date < win.a)) return false;
       if (win.b && (!l.date || l.date > win.b)) return false;
@@ -138,6 +169,38 @@ export default function ProductSalesReport({ sales = [], shop, shopId, fmt, acce
       first: dates[0] || null, last: dates[dates.length - 1] || null,
     };
   }, [rows]);
+  /* Dashboard numbers (per order line of the chosen product) */
+  const dash = useMemo(() => {
+    const c = { sold: 0, despatched: 0, awaiting: 0, returned: 0, returnedQty: 0, refunded: 0, exchanged: 0, returning: 0, refundValue: 0, keptQty: 0 };
+    const seenRefund = new Set(), seenOrderRet = new Set();
+    const months = {}, byProduct = {}, byCust = {};
+    rows.forEach(r => {
+      c.sold += r.qty;
+      if (r.stage === "despatched" || r.stage === "returning" || r.stage === "refunded" || r.stage === "exchanged") { if (r.despatched) c.despatched += r.qty; }
+      if (r.stage === "awaiting") c.awaiting += r.qty;
+      if (r.returned) { c.returnedQty += r.qty; }
+      if (r.refunded) { c.refunded += r.qty; if (!seenRefund.has(r.id)) { seenRefund.add(r.id); c.refundValue += r.refundValue; } }
+      if (r.exchanged) c.exchanged += r.qty;
+      if (r.stage === "returning") c.returning += r.qty;
+      const mk = r.date ? r.date.getFullYear() + "-" + String(r.date.getMonth() + 1).padStart(2, "0") : "";
+      if (mk) { const m = months[mk] || (months[mk] = { qty: 0, back: 0 }); m.qty += r.qty; if (r.refunded || r.exchanged) m.back += r.qty; }
+      const pr = byProduct[r.product] || (byProduct[r.product] = { name: r.product, qty: 0 }); pr.qty += r.qty;
+      const ck = last10(r.phone) || r.customer.toLowerCase();
+      const cu = byCust[ck] || (byCust[ck] = { name: r.customer, qty: 0, orders: new Set() }); cu.qty += r.qty; cu.orders.add(r.id);
+    });
+    c.keptQty = c.sold - c.refunded;
+    const monthList = Object.keys(months).sort().slice(-12).map(k => {
+      const [y, m] = k.split("-");
+      return { key: k, label: ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][+m - 1] + " " + y.slice(2), ...months[k] };
+    });
+    const stages = ["despatched", "awaiting", "returning", "exchanged", "refunded"].map(k => ({ k, qty: rows.filter(r => r.stage === k).reduce((a, r) => a + r.qty, 0) }));
+    return {
+      ...c, monthList, stages,
+      topProducts: Object.values(byProduct).sort((a, b) => b.qty - a.qty).slice(0, 6),
+      topCustomers: Object.values(byCust).sort((a, b) => b.qty - a.qty || b.orders.size - a.orders.size).slice(0, 6),
+    };
+  }, [rows]);
+
   const matchedNames = useMemo(() => Array.from(new Set(rows.map(r => r.product))), [rows]);
 
   const exportCsv = () => {
@@ -175,11 +238,110 @@ export default function ProductSalesReport({ sales = [], shop, shopId, fmt, acce
       "<p>" + h(shop?.name || "") + " · " + h(periodTxt) + (hideRefunded ? " · refunded/exchanged hidden" : "") + " · printed " + h(fmtD(new Date())) + "</p>" +
       (many ? "<p>Products included: " + h(matchedNames.join(" · ")) + "</p>" : "") +
       "<div class=st><div><b>Quantity sold</b><span>" + totals.qty + "</span></div><div><b>Orders</b><span>" + totals.orders + "</span></div><div><b>Customers</b><span>" + totals.customers + "</span></div><div><b>Value</b><span>" + h(money(totals.value)) + "</span></div><div><b>First sale</b><span>" + h(fmtD(totals.first)) + "</span></div><div><b>Latest sale</b><span>" + h(fmtD(totals.last)) + "</span></div></div>" +
+      "<div class=st><div><b>Despatched</b><span>" + dash.despatched + "</span></div><div><b>Awaiting despatch</b><span>" + dash.awaiting + "</span></div><div><b>Returned</b><span>" + dash.returnedQty + "</span></div><div><b>Refunded</b><span>" + dash.refunded + (dash.refunded ? " · " + h(money(dash.refundValue)) : "") + "</span></div><div><b>Exchanged</b><span>" + dash.exchanged + "</span></div><div><b>Kept by customers</b><span>" + dash.keptQty + "</span></div></div>" +
       "<table><thead><tr><th>Date</th><th>Despatched</th><th>Invoice</th><th>Customer</th><th>Phone</th>" + (many ? "<th>Product</th>" : "") + "<th class=r>Qty</th><th class=r>Value</th><th>Payment</th><th>Status</th></tr></thead><tbody>" + body + "</tbody></table>" +
       "<div class=f>Each order counted once · value shown only where a price is on record</div>" +
       "<script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>");
     w.document.close();
   };
+
+  const pct = (n, of) => (of > 0 ? Math.round((n / of) * 100) : 0);
+  const card = (icon, label, value, sub, color, bg) => (
+    <div style={{ padding: "13px 15px", borderRadius: 14, background: "white", border: "1px solid #e2e8f0", borderTop: "4px solid " + color, boxShadow: "0 2px 10px rgba(15,23,42,0.05)" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+        <span style={{ width: 28, height: 28, borderRadius: 8, background: bg, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 15 }}>{icon}</span>
+        <span style={{ fontSize: 10.5, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.06em" }}>{label}</span>
+      </div>
+      <div style={{ fontSize: 28, fontWeight: 900, color: "#0f172a", lineHeight: 1.05 }}>{value}</div>
+      <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 5, minHeight: 16 }}>{sub}</div>
+    </div>
+  );
+  const panel = (title, note, body) => (
+    <div style={{ flex: "1 1 320px", minWidth: 300, padding: "14px 16px", borderRadius: 14, background: "white", border: "1px solid #e2e8f0", boxShadow: "0 2px 10px rgba(15,23,42,0.05)" }}>
+      <div style={{ fontSize: 12.5, fontWeight: 800, color: "#0f172a" }}>{title}</div>
+      {note && <div style={{ fontSize: 11, color: "#94a3b8", marginBottom: 10 }}>{note}</div>}
+      {!note && <div style={{ height: 10 }} />}
+      {body}
+    </div>
+  );
+  const STAGE = { despatched: ["#16a34a", "Despatched"], awaiting: ["#f59e0b", "Awaiting despatch"], returning: ["#f97316", "Return in progress"], exchanged: ["#7c3aed", "Exchanged"], refunded: ["#dc2626", "Refunded"] };
+  const maxM = Math.max(1, ...dash.monthList.map(m => m.qty));
+  const maxP = Math.max(1, ...(matchedNames.length > 1 ? dash.topProducts : dash.topCustomers).map(x => x.qty));
+  const dashboard = (
+    <div style={{ padding: "16px 22px 6px", background: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 13, fontWeight: 900, color: "#0f172a" }}>Dashboard</span>
+        <span style={{ fontSize: 11.5, color: "#64748b" }}>
+          {matchedNames.length > 1 ? matchedNames.length + " products containing “" + q + "”" : (matchedNames[0] || q)} · {dash.sold} sold across {totals.orders} order{totals.orders !== 1 ? "s" : ""}
+        </span>
+        <span style={{ marginLeft: "auto" }} />
+        <span style={{ fontSize: 11.5, color: "#64748b" }}>
+          {totals.customers} customer{totals.customers !== 1 ? "s" : ""} · {fmtD(totals.first)} → {fmtD(totals.last)}
+        </span>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12, marginBottom: 12 }}>
+        {card("🛒", "Sold", dash.sold, money(totals.value) + (totals.unknown > 0 ? " · some prices missing" : ""), accent, accent + "18")}
+        {card("🚚", "Despatched", dash.despatched, pct(dash.despatched, dash.sold) + "% of sold", "#16a34a", "#dcfce7")}
+        {card("⏳", "Awaiting despatch", dash.awaiting, dash.awaiting ? "paid, not sent yet" : "nothing waiting", "#f59e0b", "#fef3c7")}
+        {card("↩️", "Returned", dash.returnedQty, dash.returning ? dash.returning + " still in progress" : (dash.returnedQty ? "all cases closed" : "no returns"), "#f97316", "#ffedd5")}
+        {card("💰", "Refunded", dash.refunded, dash.refunded ? money(dash.refundValue) + " paid back" : "no refunds", "#dc2626", "#fee2e2")}
+        {card("🔄", "Exchanged", dash.exchanged, dash.exchanged ? "replaced for the customer" : "no exchanges", "#7c3aed", "#ede9fe")}
+        {card("✅", "Kept by customers", dash.keptQty, pct(dash.keptQty, dash.sold) + "% of sold (sold − refunded)", "#0ea5e9", "#e0f2fe")}
+      </div>
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 14 }}>
+        {panel("Order journey", "Where every unit sold ended up", (
+          <div>
+            <div style={{ display: "flex", height: 22, borderRadius: 999, overflow: "hidden", background: "#f1f5f9" }}>
+              {dash.stages.filter(x => x.qty > 0).map(x => (
+                <div key={x.k} title={STAGE[x.k][1] + ": " + x.qty} style={{ width: pct(x.qty, dash.sold) + "%", background: STAGE[x.k][0], minWidth: 4 }} />
+              ))}
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "7px 14px", marginTop: 12 }}>
+              {dash.stages.map(x => (
+                <div key={x.k} style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12, color: "#475569" }}>
+                  <span style={{ width: 10, height: 10, borderRadius: 3, background: STAGE[x.k][0], flexShrink: 0 }} />
+                  <span style={{ flex: 1 }}>{STAGE[x.k][1]}</span>
+                  <b style={{ color: "#0f172a" }}>{x.qty}</b>
+                  <span style={{ color: "#94a3b8", width: 34, textAlign: "right" }}>{pct(x.qty, dash.sold)}%</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+        {panel("Sold per month", "Units sold each month · red part = refunded / exchanged later", (
+          dash.monthList.length === 0 ? <div style={{ fontSize: 12, color: "#94a3b8" }}>No dated sales.</div> : (
+            <div style={{ display: "flex", alignItems: "flex-end", gap: 8, height: 130, paddingTop: 16 }}>
+              {dash.monthList.map(m => (
+                <div key={m.key} title={m.label + ": " + m.qty + " sold" + (m.back ? ", " + m.back + " refunded/exchanged" : "")}
+                  style={{ flex: 1, minWidth: 18, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "flex-end", height: "100%" }}>
+                  <span style={{ fontSize: 10.5, fontWeight: 800, color: "#0f172a", marginBottom: 3 }}>{m.qty}</span>
+                  <div style={{ width: "100%", maxWidth: 34, height: Math.max(4, (m.qty / maxM) * 84) + "px", borderRadius: "5px 5px 2px 2px", overflow: "hidden", display: "flex", flexDirection: "column-reverse", background: accent }}>
+                    {m.back > 0 && <div style={{ height: (m.back / m.qty) * 100 + "%", background: "#dc2626" }} />}
+                  </div>
+                  <span style={{ fontSize: 9.5, color: "#94a3b8", marginTop: 5, whiteSpace: "nowrap" }}>{m.label}</span>
+                </div>
+              ))}
+            </div>
+          )
+        ))}
+        {panel(matchedNames.length > 1 ? "Top products" : "Top customers", matchedNames.length > 1 ? "Units sold, highest first" : "Who bought the most", (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {(matchedNames.length > 1 ? dash.topProducts : dash.topCustomers).map(x => (
+              <div key={x.name}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11.5, color: "#334155", marginBottom: 3, gap: 8 }}>
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", textTransform: "uppercase", fontWeight: 600 }}>{x.name}</span>
+                  <b style={{ color: "#0f172a" }}>{x.qty}</b>
+                </div>
+                <div style={{ height: 7, borderRadius: 999, background: "#f1f5f9" }}>
+                  <div style={{ width: (x.qty / maxP) * 100 + "%", height: "100%", borderRadius: 999, background: accent }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 
   const th = { padding: "10px 14px", fontSize: 11, fontWeight: 800, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em", background: "#f8fafc", borderBottom: "1px solid #e2e8f0", whiteSpace: "nowrap", textAlign: "left", position: "sticky", top: 0 };
   const td = { padding: "10px 14px", fontSize: 12.5, color: "#374151", borderBottom: "1px solid #f1f5f9", verticalAlign: "top" };
@@ -248,20 +410,10 @@ export default function ProductSalesReport({ sales = [], shop, shopId, fmt, acce
           </>)}
           <span style={{ width: 1, height: 20, background: "#e2e8f0", margin: "0 4px" }} />
           <button onClick={() => setHideRefunded(v => !v)} style={chip(hideRefunded)}>Hide refunded / exchanged</button>
+          <button onClick={() => setShowDash(v => !v)} style={chip(showDash)}>{showDash ? "Dashboard on" : "Dashboard off"}</button>
         </div>
       </div>
 
-      {/* totals */}
-      {q && rows.length > 0 && (
-        <div style={{ padding: "4px 22px 12px", display: "flex", gap: 10, flexWrap: "wrap", flexShrink: 0 }}>
-          {stat("Quantity sold", totals.qty)}
-          {stat("Orders", totals.orders)}
-          {stat("Customers", totals.customers)}
-          {stat("Value", money(totals.value), totals.unknown > 0 ? totals.unknown + (totals.unknown !== 1 ? " lines have" : " line has") + " no price on record" : "")}
-          {stat("First sale", fmtD(totals.first))}
-          {stat("Latest sale", fmtD(totals.last))}
-        </div>
-      )}
       {q && matchedNames.length > 1 && (
         <div style={{ padding: "0 22px 8px", fontSize: 11.5, color: "#64748b", flexShrink: 0 }}>
           Showing {matchedNames.length} products that contain “{q}”: {matchedNames.slice(0, 6).join(" · ")}{matchedNames.length > 6 ? " …" : ""}
@@ -281,7 +433,8 @@ export default function ProductSalesReport({ sales = [], shop, shopId, fmt, acce
             <div style={{ fontSize: 40, marginBottom: 10 }}>🔎</div>
             <p style={{ margin: 0, fontSize: 15, fontWeight: 700 }}>No sales found for this product in the chosen period</p>
           </div>
-        ) : (
+        ) : (<>
+          {showDash && dashboard}
           <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, minWidth: 860 }}>
             <thead>
               <tr>
@@ -297,7 +450,7 @@ export default function ProductSalesReport({ sales = [], shop, shopId, fmt, acce
               {rows.map(r => {
                 const [kc, kl] = kindStyle[r.kind] || kindStyle.FULL;
                 return (
-                  <tr key={r.key} style={{ background: r.refunded ? "#faf5ff" : "white" }}>
+                  <tr key={r.key} style={{ background: (r.refunded || r.exchanged) ? "#faf5ff" : "white" }}>
                     <td style={{ ...td, whiteSpace: "nowrap" }}>{fmtD(r.date)}</td>
                     <td style={{ ...td, whiteSpace: "nowrap", color: r.sent ? "#166534" : "#cbd5e1", fontWeight: r.sent ? 700 : 400 }}>{r.sent ? fmtD(r.sent) : "—"}</td>
                     <td style={{ ...td, fontFamily: "DM Mono,monospace", fontWeight: 700, color: accent, whiteSpace: "nowrap" }}>{r.id}</td>
@@ -310,13 +463,13 @@ export default function ProductSalesReport({ sales = [], shop, shopId, fmt, acce
                       {r.multi && r.known && <div style={{ fontSize: 9.5, color: "#94a3b8" }}>of {money(r.received)} order</div>}
                     </td>
                     <td style={td}><span style={{ fontSize: 10, fontWeight: 800, padding: "2px 8px", borderRadius: 999, background: kc + "1f", color: kc, border: "1px solid " + kc + "55" }}>{kl}</span></td>
-                    <td style={{ ...td, fontSize: 11.5, fontWeight: 700, color: r.refunded ? "#7e22ce" : "#475569" }}>{r.status}</td>
+                    <td style={{ ...td, fontSize: 11.5, fontWeight: 700, color: (r.refunded || r.exchanged) ? "#7e22ce" : "#475569" }}>{r.status}</td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
-        )}
+        </>)}
       </div>
       {rows.length > 0 && (
         <div style={{ padding: "9px 22px", borderTop: "1px solid #f1f5f9", background: "#f8fafc", fontSize: 11.5, color: "#64748b", display: "flex", justifyContent: "space-between", flexShrink: 0 }}>

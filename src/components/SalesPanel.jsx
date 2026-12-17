@@ -3526,6 +3526,7 @@ Thank you for your cooperation and for shopping with ${signOff}.`;
 
       {showProductReport && (
         <ProductSalesReport sales={sales} shop={shop} shopId={shopId} fmt={fmt} accent={accent}
+          returns={returns}
           inferType={inferPaymentType}
           getGroup={(s) => { const k = getInstalmentKey(s); return k ? (instalmentGroups[k] || [s]) : [s]; }}
           onClose={() => setShowProductReport(false)} />
