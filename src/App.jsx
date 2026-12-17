@@ -14367,6 +14367,12 @@ const InventoryPage = ({ shopId, shop, user, sales, returns=[], setReturns, onEd
           onLogSale={(item)=>setSoldFor({id:item.id,name:item.name})}
           onRestock={isAdmin ? (item)=>setRestockFor({id:item.id,name:item.name}) : null}
           onSetStock={isAdmin ? setStockQuickly : null}
+          onRenameItem={isAdmin ? async(itemId, name)=>{
+            const ok = await dbUpdateInventoryItem(shopId, itemId, { name });
+            if (ok) load();
+            else showAlert("Couldn't save — please check your connection and try again.");
+            return ok;
+          } : null}
           shortByItem={shortByItem}
           onExplainShort={openExplain}
           moveRights={{ canEdit: canEditMove, canChange: canChangeMove, onEdit: (m)=>setEditMove(m), onDelete: deleteMove, onOpenSale: (m)=>setSaleView(m) }}
@@ -14616,7 +14622,11 @@ function rectOf(el) {
 
 const StockSheetView = ({ items, movements, shop, sheetMonth, setSheetMonth, onLogSale, onRestock, onSetStock, onSelectItem, fmtDate, returnedStock = [], shortByItem = {}, onExplainShort = null, onExplainCorrection = null, moveRights = null,
   sectionLabel = "Fresh Stock", sectionIcon = "📦", includeReturnedStock = true,
-  onReorderItems = null }) => {
+  onReorderItems = null, onRenameItem = null }) => {
+  /* stock-rename */
+  const [renameId, setRenameId] = React.useState(null);
+  const [renameVal, setRenameVal] = React.useState("");
+  const [renameBusy, setRenameBusy] = React.useState(false);
   const [arrange, setArrange] = React.useState(false); // admin-only: show drag handle + ▲▼ to re-order products
   const [dragId, setDragId] = React.useState(null);     // product currently being dragged
   const [dropMark, setDropMark] = React.useState(null);  // { id, pos:"before"|"after" } — where it would land
@@ -14838,7 +14848,24 @@ const StockSheetView = ({ items, movements, shop, sheetMonth, setSheetMonth, onL
                           </span>
                         </span>
                       )}
-                      <span style={{ fontWeight:700, fontSize:13, color:"#0f172a", lineHeight:1.3, textTransform:"uppercase" }}>{item.name}</span>
+                      {renameId === item.id ? (
+                        <span onClick={e=>e.stopPropagation()} style={{ display:"inline-flex", alignItems:"center", gap:4 }}>
+                          <input value={renameVal} autoFocus onChange={e=>setRenameVal(e.target.value)}
+                            onKeyDown={async e=>{ if(e.key==="Escape") setRenameId(null); if(e.key==="Enter" && renameVal.trim() && !renameBusy){ setRenameBusy(true); const ok = await onRenameItem(item.id, renameVal.trim()); setRenameBusy(false); if(ok) setRenameId(null); } }}
+                            style={{ width:170, padding:"4px 8px", borderRadius:7, border:"1.5px solid #93c5fd", fontSize:12.5, fontWeight:700, fontFamily:"inherit", outline:"none" }}/>
+                          <button title="Save name" disabled={!renameVal.trim() || renameBusy}
+                            onClick={async()=>{ setRenameBusy(true); const ok = await onRenameItem(item.id, renameVal.trim()); setRenameBusy(false); if(ok) setRenameId(null); }}
+                            style={{ border:"none", background:"#1e293b", color:"white", borderRadius:7, width:24, height:24, cursor:"pointer", fontSize:12, padding:0 }}>{renameBusy ? "…" : "✓"}</button>
+                          <button title="Cancel" onClick={()=>setRenameId(null)}
+                            style={{ border:"1px solid #e2e8f0", background:"white", color:"#64748b", borderRadius:7, width:24, height:24, cursor:"pointer", fontSize:12, padding:0 }}>✕</button>
+                        </span>
+                      ) : (<>
+                        <span style={{ fontWeight:700, fontSize:13, color:"#0f172a", lineHeight:1.3, textTransform:"uppercase" }}>{item.name}</span>
+                        {onRenameItem && (
+                          <button title="Rename this product" onClick={e=>{ e.stopPropagation(); setRenameId(item.id); setRenameVal(item.name); }}
+                            style={{ marginLeft:6, border:"1px solid #e2e8f0", background:"white", color:"#64748b", borderRadius:6, width:22, height:22, cursor:"pointer", fontSize:11, lineHeight:1, padding:0, fontFamily:"inherit" }}>✏️</button>
+                        )}
+                      </>)}
                       {shortByItem[item.id] && shortByItem[item.id].qty > 0 && onExplainShort && (() => { const d = shortByItem[item.id]; return (
                         <button onClick={(e)=>{ e.stopPropagation(); onExplainShort(item.id); }} title={d.extra ? "More than the system in the physical count — click to say how it came" : "Short in the physical count — click to explain where it went"}
                           style={{ marginLeft:6, padding:"2px 8px", borderRadius:999, border:"1px solid "+(d.extra?"#93c5fd":"#fca5a5"), background:d.extra?"#eff6ff":"#fef2f2", color:d.extra?"#1d4ed8":"#b91c1c", fontSize:10.5, fontWeight:800, cursor:"pointer", fontFamily:"inherit", whiteSpace:"nowrap" }}>
