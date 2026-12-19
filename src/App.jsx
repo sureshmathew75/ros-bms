@@ -2434,10 +2434,10 @@ const RETURN_STATUS_ICON={
 // The colored pill shown in a card's header once the customer's intent has
 // been captured — replaces the plain "days since arrival" chip.
 const RETURN_INTENT_BADGE={
-  refund:         {label:"💰 Wants Refund",         bg:"#f5f3ff",border:"#ddd6fe",color:"#6d28d9"},
-  exchange:       {label:"🔄 Wants Exchange",       bg:"#fdf4ff",border:"#f5d0fe",color:"#a21caf"},
-  exchange_refund:{label:"🔄💰 Wants Refund/Exchange",bg:"#fff7ed",border:"#fed7aa",color:"#c2410c"},
-  voucher:        {label:"🎁 Wants Voucher",        bg:"#fdf2f8",border:"#fbcfe8",color:"#db2777"},
+  refund:         {label:"💰 Refund to pay",         bg:"#f5f3ff",border:"#ddd6fe",color:"#6d28d9"},
+  exchange:       {label:"🔄 Replacement to send",       bg:"#fdf4ff",border:"#f5d0fe",color:"#a21caf"},
+  exchange_refund:{label:"🔄💰 Replacement + refund due",bg:"#fff7ed",border:"#fed7aa",color:"#c2410c"},
+  voucher:        {label:"🎁 Voucher to issue",        bg:"#fdf2f8",border:"#fbcfe8",color:"#db2777"},
 };
 // "3 days since arrival" style chip shown while a received item's
 // resolution is still undecided.
