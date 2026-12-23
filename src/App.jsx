@@ -20988,7 +20988,7 @@ const NewSaleForm=({shopId,shop,onSave,onClose,lastInvoiceNum,shopItems=[],onAdd
   const [bankAmount,setBankAmount]=useState("");
   const [contactTouched,setContactTouched]=useState(false);   // Rosie checks the phone number once the box has been left
   const [showAddressModal,setShowAddressModal]=useState(false);
-  const defaultPay = shopId === "ros-india" ? "SIB" : "SHOP";
+  const defaultPay = shopId === "ros-india" ? "SIB 2780" : "SHOP"; /* default-sib2780 */
   const PAY_OPTIONS = shopId === "ros-india" ? ["SIB","SIB 2780","HDFC","FEDERAL BANK","PAYPAL INDIA","SHOP"] : ["BANK","SHOP","EXCHANGE","GIFT","PROMOTION","SHOPIFY"];
   const PAYMENT_METHOD_PRESETS = ["UPI","Bank Transfer","International"];
   const _now=new Date();
