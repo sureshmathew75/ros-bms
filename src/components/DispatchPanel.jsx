@@ -297,6 +297,21 @@ const AUTO_DELIVER_DAYS = 45;
 const addDaysISO = (iso, n) => { const [y, m, d] = iso.split("-").map(Number); return localISO(new Date(y, m - 1, d + n)); };
 const courierLabel = (k) => k === "NONE" ? "No courier" : k === "SPEEDPOST" ? "Speed Post" : k === "FEDEX" ? "FedEx" : k === "OTHERS" ? "Others" : k;
 const courierKey = (e) => (e.shipper || "").trim().toUpperCase() || "NONE";
+/* ship-paid */
+// Amount paid to the courier for each parcel (entered after despatch). Parcels despatched before SHIPCOST_FROM are not
+// flagged for a missing amount (the amount can still be filled in for them).
+const SHIPCOST_FROM = "2026-12-23";
+const shipCostOf = (e) => { const v = e && e.shipCost; if (v === "" || v === null || v === undefined) return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
+const inr = (n) => "₹" + Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+// What is still missing on a parcel row (empty list = complete).
+const rowPending = (e) => {
+  if (!e || e.lost) return [];
+  const miss = [];
+  if (!(e.trackingNo || "").trim() && !e.delivered) miss.push("tracking no.");
+  if (!(e.shipper || "").trim()) miss.push("shipper");
+  if (shipCostOf(e) === null && (e.dispatchDate || "") >= SHIPCOST_FROM) miss.push("shipping amount");
+  return miss;
+};
 
 const Svg = ({ size = 14, fill = "none", children }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill={fill} stroke={fill === "none" ? "currentColor" : "none"}
@@ -427,7 +442,7 @@ const INDIA_CSS = `
 .dx-topscroll{overflow-x:scroll;overflow-y:hidden;position:sticky;top:0;z-index:6;background:#eef2f7;border-radius:16px 16px 0 0;border-bottom:1px solid var(--line);height:14px;scrollbar-width:auto}
 .dx-table{width:100%;border-collapse:collapse;min-width:900px;font-size:12.5px}
 .dx-table thead th{background:#f8fafc;text-align:left;font-size:10.5px;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.08em;padding:10px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
-.dx-cards{min-width:1000px;padding:18px;background:#e6eaf0;display:flex;flex-direction:column;gap:26px}
+.dx-cards{min-width:1120px;padding:18px;background:#e6eaf0;display:flex;flex-direction:column;gap:26px}
 .dx-daycard{background:#fff;border:1px solid #d3dae4;border-radius:14px;overflow:hidden;box-shadow:0 1px 2px rgba(15,23,42,.10),0 6px 14px rgba(15,23,42,.12),0 16px 32px rgba(15,23,42,.10)}
 .dx-daybar{background:#eef1f5;padding:10px 16px;border-bottom:2px solid #cbd5e1}
 .dx-daycard .dx-table{table-layout:fixed;min-width:0}
@@ -460,6 +475,8 @@ const INDIA_CSS = `
 .dx-addrbtn:hover{background:#dcfce7}
 .dx-addrmiss{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border-radius:9px;border:1px dashed #f87171;background:#fef2f2;color:#b91c1c;font-weight:800;font-size:12px;cursor:pointer;white-space:nowrap}
 .dx-addrmiss:hover{background:#fee2e2}
+.dx-table tbody tr.dx-r.pend td{background:#fffaf0}
+.dx-table tbody tr.dx-r.pend td:first-child{box-shadow:inset 4px 0 0 #f59e0b}
 .dx-table tbody tr.dx-r.noaddr td:first-child{box-shadow:inset 3px 0 0 #ef4444}
 .dx-warnchip{border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;font-weight:800;font-size:12px;border-radius:999px;padding:4px 11px;cursor:pointer}
 .dx-warnchip.on{background:#dc2626;color:#fff;border-color:#dc2626}
@@ -580,6 +597,19 @@ const INDIA_CSS = `
 .dx-del{border:none;background:none;color:#cbd5e1;cursor:pointer;font-size:15px;padding:2px 4px}
 .dx-del:hover{color:#dc2626}
 .dx-empty{padding:46px 20px;text-align:center;color:#94a3b8;font-size:13.5px}
+.dx-paid{display:flex;align-items:center;border:1.5px solid var(--ac);background:var(--acbg);border-radius:9px;overflow:hidden;max-width:122px}
+.dx-paid i{font-style:normal;padding:0 7px;color:var(--actext);font-weight:800;font-size:12px}
+.dx-paid input{flex:1;min-width:0;width:100%;border:none;background:transparent;outline:none;padding:6px 8px 6px 0;text-align:right;font-weight:700;font-size:12.5px;color:#0f172a}
+.dx-paid input::placeholder{color:#c4a0b3;font-weight:500;font-family:'DM Sans',sans-serif}
+.dx-paid:focus-within{background:#fff}
+.dx-paid.empty{border-style:dashed}
+.dx-dayfoot{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 18px;background:var(--acbg);border-top:2px solid var(--ac)}
+.dx-dayfoot .t{font-weight:800;color:var(--actext);text-transform:uppercase;letter-spacing:.06em;font-size:11px}
+.dx-dayfoot .chip{border:1px solid var(--ac);background:#fff;color:var(--actext);border-radius:999px;padding:3px 10px;font-weight:700;font-size:11.5px}
+.dx-dayfoot .miss{font-size:11.5px;font-weight:700;color:#b45309;background:#fef3c7;border-radius:999px;padding:2px 10px}
+.dx-dayfoot .tot{margin-left:auto;font-size:16px;font-weight:900;color:var(--actext)}
+.dx-warnchip.pend{border-color:#fde68a;background:#fffbeb;color:#b45309}
+.dx-warnchip.pend.on{background:#f59e0b;color:#fff;border-color:#f59e0b}
 .dx-foot{padding:12px 16px;border-top:1px solid var(--line);color:#94a3b8;font-size:12px;display:flex;justify-content:space-between}
 `;
 
@@ -644,6 +674,8 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
   const [dayFilter, setDayFilter] = useState("all");           // "all" | "YYYY-MM-DD"
   const [listSearch, setListSearch] = useState("");            // filters rows already on the log (not the add-from-sale search)
   const [showAdd, setShowAdd] = useState(false);               // reveals the add-from-sale search box
+  const [pendFilter, setPendFilter] = useState("ALL");   // "ALL" | "pending" — rows still missing tracking / shipping amount
+  const costOrigRef = useRef({});                        // amount as it was when its box got focus (save only if changed)
   const [addrFilter, setAddrFilter] = useState("ALL");        // "ALL" | "missing" — rows with no address on file
   const [dxPopup, setDxPopup] = useState(null);                // { type: "addr" | "remark", uuid } — small detail pop-ups from the table
   const [remarkDraft, setRemarkDraft] = useState("");
@@ -1146,19 +1178,20 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
   const ixMatchCourier = (e) => courierFilter === "ALL" || courierKey(e) === courierFilter;
   const ixMatchStatus = (e) => statusFilter === "ALL" || (statusFilter === "open" ? (rowTrackState(e) !== "delivered" && rowTrackState(e) !== "lost") : rowTrackState(e) === statusFilter);
   const ixMatchAddr = (e) => addrFilter === "ALL" || !(liveAddressFor(e) || "").trim();
-  const ixScope = ixBase.filter(e => ixMatchCourier(e) && ixMatchStatus(e) && ixMatchAddr(e));   // before the day filter
+  const ixMatchPend = (e) => pendFilter === "ALL" || rowPending(e).length > 0;
+  const ixScope = ixBase.filter(e => ixMatchCourier(e) && ixMatchStatus(e) && ixMatchAddr(e) && ixMatchPend(e));   // before the day filter
   const shownEntries = !isIndiaShop ? filteredEntries : (dayFilter === "all" ? ixScope : ixScope.filter(e => e.dispatchDate === dayFilter));
   const exportEntries = isIndiaShop ? shownEntries : filteredEntries;
 
   const ixCourierCounts = {};
-  ixBase.filter(e => ixMatchStatus(e) && ixMatchAddr(e)).forEach(e => { const k = courierKey(e); ixCourierCounts[k] = (ixCourierCounts[k] || 0) + 1; });
+  ixBase.filter(e => ixMatchStatus(e) && ixMatchAddr(e) && ixMatchPend(e)).forEach(e => { const k = courierKey(e); ixCourierCounts[k] = (ixCourierCounts[k] || 0) + 1; });
   const ixCourierKeys = Array.from(new Set([...Object.keys(ixCourierCounts), ...(courierFilter !== "ALL" ? [courierFilter] : [])]))
     .sort((a, b) => (ixCourierCounts[b] || 0) - (ixCourierCounts[a] || 0));
   const ixStatusCounts = { transit: 0, delivered: 0, notrack: 0, lost: 0 };
-  ixBase.filter(e => ixMatchCourier(e) && ixMatchAddr(e)).forEach(e => { ixStatusCounts[rowTrackState(e)]++; });
+  ixBase.filter(e => ixMatchCourier(e) && ixMatchAddr(e) && ixMatchPend(e)).forEach(e => { ixStatusCounts[rowTrackState(e)]++; });
   const ixStatusTotal = ixStatusCounts.transit + ixStatusCounts.delivered + ixStatusCounts.notrack + ixStatusCounts.lost;
   const ixOpenTotal = ixStatusCounts.transit + ixStatusCounts.notrack;   // not yet delivered
-  const ixCourierTotal = ixBase.filter(e => ixMatchStatus(e) && ixMatchAddr(e)).length;
+  const ixCourierTotal = ixBase.filter(e => ixMatchStatus(e) && ixMatchAddr(e) && ixMatchPend(e)).length;
 
   // Consecutive same-date rows → one group each (shownEntries is already date-desc).
   const ixGroups = [];
@@ -1185,6 +1218,8 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
       .map(([k, arr]) => `${courierLabel(k)} ${(arr.reduce((s, v) => s + v, 0) / arr.length).toFixed(1)}`);
     return {
       total: scope.length, transit: transit.length, delivered: delivered.length, noTrack, oldest, avg, perCourier,
+      paid: scope.reduce((s, e) => s + (shipCostOf(e) || 0), 0), paidN: scope.filter(e => shipCostOf(e) !== null).length,
+      paidMissing: scope.filter(e => !e.lost && shipCostOf(e) === null && (e.dispatchDate || "") >= SHIPCOST_FROM).length,
       todayN: scope.filter(e => e.dispatchDate === today).length, ydayN: scope.filter(e => e.dispatchDate === yday).length,
       notNotified: scope.filter(e => !e.notified).length,
     };
@@ -1203,9 +1238,21 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
     return out;
   })();
   const ixMissingAddr = isIndiaShop ? filteredEntries.filter(e => !(liveAddressFor(e) || "").trim()).length : 0;
-  const ixFiltersActive = courierFilter !== "ALL" || statusFilter !== "open" || addrFilter !== "ALL" || dayFilter !== "all" || monthFilter !== "all" || !!ixQ;
-  const ixClearFilters = () => { setCourierFilter("ALL"); setStatusFilter("open"); setAddrFilter("ALL"); setDayFilter("all"); setMonthFilter("all"); setListSearch(""); };
+  const ixPendCount = isIndiaShop ? filteredEntries.filter(e => rowPending(e).length > 0).length : 0;
+  const ixFiltersActive = courierFilter !== "ALL" || statusFilter !== "open" || addrFilter !== "ALL" || pendFilter !== "ALL" || dayFilter !== "all" || monthFilter !== "all" || !!ixQ;
+  const ixClearFilters = () => { setCourierFilter("ALL"); setStatusFilter("open"); setAddrFilter("ALL"); setPendFilter("ALL"); setDayFilter("all"); setMonthFilter("all"); setListSearch(""); };
   const ixMonthTitle = monthFilter === "all" ? "All time" : monthLabel(monthFilter);
+  // Total paid to couriers for ONE day (every parcel despatched that day — not affected by the Courier / Status filters).
+  const ixDayPaid = (date) => {
+    let total = 0, n = 0, missing = 0; const by = {};
+    filteredEntries.forEach(x => {
+      if (x.dispatchDate !== date) return;
+      const c = shipCostOf(x);
+      if (c === null) { if (!x.lost && date >= SHIPCOST_FROM) missing++; return; }
+      total += c; n++; const k = courierKey(x); by[k] = (by[k] || 0) + c;
+    });
+    return { total, n, missing, by };
+  };
 
   const persist = async (uuidOrNull, payload) => {
     setSavingIds(p => ({ ...p, [uuidOrNull || "__new__"]: true }));
@@ -1410,7 +1457,7 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
     updateEntry(uuid, patch);
     const res = await persist(uuid, merged);
     if (res?.error) { showAlert("Could not save change: " + res.error); return; }
-    if (res?.warning && ("deliveryConfirm" in patch)) showAlert(res.warning);
+    if (res?.warning && (("deliveryConfirm" in patch) || ("shipCost" in patch))) showAlert(res.warning);
     // Once both tracking number and shipper are on the row — the same
     // point that unlocks the "Send Notification" button — push it back
     // to the linked sale (tracking + carrier) and mark that sale Fulfilled.
@@ -1471,6 +1518,15 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
 
   // Retries whatever the row's current tracking/shipper (or delivered)
   // state implies, so a warning can be cleared without re-typing anything.
+  // Saves the "Paid for shipment" amount typed in a row (only if it changed).
+  const commitShipCost = (entry, raw) => {
+    const t = String(raw == null ? "" : raw).trim();
+    const n = t === "" ? "" : Math.round(parseFloat(t) * 100) / 100;
+    const val = (n !== "" && !Number.isFinite(n)) ? "" : n;
+    const orig = costOrigRef.current[entry.uuid];
+    if (String(val) === String(orig == null ? "" : orig)) { updateEntry(entry.uuid, { shipCost: val }); return; }
+    saveEntry(entry.uuid, { shipCost: val });
+  };
   const retryLinkPush = (entry) => {
     if (entry.trackingNo && entry.shipper) saveEntry(entry.uuid, { trackingNo: entry.trackingNo, shipper: entry.shipper });
     else if (entry.delivered) saveEntry(entry.uuid, { delivered: entry.delivered });
@@ -1759,9 +1815,10 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
     const phone = livePhoneFor(e);
     const trackUrl = canNotify ? staffTrackingURL(e.shipper, e.trackingNo) : null;
     const st = rowTrackState(e);
+    const pendMiss = rowPending(e);
     const stLabel = st === "lost" ? "Lost" : st === "delivered" ? (e.autoDelivered ? "Delivered · auto" : "Delivered") : st === "transit" ? "In transit" : "Awaiting tracking";
     return (
-      <tr key={e.uuid} className={"dx-r" + (e.delivered ? " deliv" : "") + (e.lost ? " lostrow" : "") + (!fullAddress.trim() ? " noaddr" : "")}>
+      <tr key={e.uuid} className={"dx-r" + (e.delivered ? " deliv" : "") + (e.lost ? " lostrow" : "") + (!fullAddress.trim() ? " noaddr" : "") + (pendMiss.length ? " pend" : "")}>
         {/* 1 · Customer name + phone (capitals) (+ link / duplicate warnings, unchanged logic) */}
         <td style={{ minWidth: 150 }}>
           <div className="dx-cust-row">
@@ -1771,6 +1828,9 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
             {canDeleteRow(e) && <button className="dx-del" onClick={() => removeEntry(e.uuid)} title={isAdmin ? "Remove row" : "Remove this entry (only possible before tracking is added)"}>✕</button>}
           </div>
           <div className="dx-phone mono"><IcoPhone />{phone || "—"}</div>
+          {pendMiss.length > 0 && (
+            <div><span className="dx-badge" title="Still to be recorded for this despatch" style={{ color: "#b45309", background: "#fef3c7" }}>⏳ Pending: {pendMiss.join(" · ")}</span></div>
+          )}
           {isSameCustomerDup && (
             <div><span className="dx-badge" title="Another despatch row exists for this same customer/phone but isn't linked to this one — check whether this is really a separate order."
               style={{ color: "#b45309", background: "#fef3c7" }}>⚠ check duplicate</span></div>
@@ -1834,6 +1894,16 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
             )}
           </div>
           {isDup && <div className="dx-warn">⚠ used on another row</div>}
+        </td>
+        {/* 3b · Paid for shipment (amount paid to the courier, entered after despatch) */}
+        <td style={{ width: 134 }}>
+          <label className={"dx-paid" + (shipCostOf(e) === null ? " empty" : "")} title="Amount paid to the courier for this parcel">
+            <i>₹</i>
+            <input className="mono" inputMode="decimal" placeholder="amount" value={e.shipCost === undefined || e.shipCost === null ? "" : e.shipCost}
+              onFocus={() => { costOrigRef.current[e.uuid] = e.shipCost; }}
+              onChange={ev => updateEntry(e.uuid, { shipCost: ev.target.value.replace(/[^0-9.]/g, "") })}
+              onBlur={ev => commitShipCost(e, ev.target.value)} />
+          </label>
         </td>
         {/* 4 · Status pill */}
         <td style={{ width: 128 }}>
@@ -2193,6 +2263,11 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
                   <div className="v" style={{ color: "#1d4ed8" }}>{ixKpi.avg === null ? "—" : <>{ixKpi.avg.toFixed(1)} <small>days</small></>}</div>
                   <div className="s">{ixKpi.perCourier.length ? ixKpi.perCourier.join(" · ") : "once parcels are marked delivered"}</div>
                 </div>
+                <div className="dx-kpi" style={{ "--c": "var(--ac)" }}>
+                  <div className="l">Shipping paid · {ixMonthTitle}</div>
+                  <div className="v" style={{ color: "var(--actext)" }}>{inr(ixKpi.paid)}</div>
+                  <div className="s">{ixKpi.paidN ? `avg ${inr(ixKpi.paid / ixKpi.paidN)} per parcel` : "enter the amounts paid to the couriers"}{ixKpi.paidMissing ? ` · ${ixKpi.paidMissing} not entered` : ""}</div>
+                </div>
               </div>
 
               {/* ── Filters (drop-downs to save space) ── */}
@@ -2234,6 +2309,11 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
                     </button>
                   )}
                   <div className="dx-count dx-count-row" style={{ flex: "1 1 auto", alignSelf: "flex-end", paddingBottom: 9 }}>
+                    {ixPendCount > 0 && (
+                      <button className={"dx-warnchip pend" + (pendFilter === "pending" ? " on" : "")}
+                        onClick={() => { if (pendFilter === "pending") setPendFilter("ALL"); else { setPendFilter("pending"); setStatusFilter("ALL"); } }}
+                        title="Show only despatches still missing tracking number, shipper or the shipping amount">⏳ {ixPendCount} details pending</button>
+                    )}
                     {ixMissingAddr > 0 && (
                       <button className={"dx-warnchip" + (addrFilter === "missing" ? " on" : "")} onClick={() => setAddrFilter(addrFilter === "missing" ? "ALL" : "missing")}
                         title="Show only despatches that have no address on file">⚠ {ixMissingAddr} missing address</button>
@@ -2299,17 +2379,29 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
                             </div>
                             <table className="dx-table">
                               <colgroup>
-                                <col style={{ width: 250 }} /><col /><col style={{ width: 200 }} /><col style={{ width: 158 }} /><col style={{ width: 66 }} /><col style={{ width: 128 }} /><col style={{ width: 72 }} />
+                                <col style={{ width: 250 }} /><col /><col style={{ width: 200 }} /><col style={{ width: 134 }} /><col style={{ width: 158 }} /><col style={{ width: 66 }} /><col style={{ width: 128 }} /><col style={{ width: 72 }} />
                               </colgroup>
                               <thead>
                                 <tr>
-                                  {["Customer", "Address", "Shipper / Tracking", "Status", "Track", "Delivery", "Inform"].map((h, i) => <th key={i} style={i === 4 || i === 6 ? { textAlign: "center" } : undefined}>{h}</th>)}
+                                  {["Customer", "Address", "Shipper / Tracking", "Paid for shipment", "Status", "Track", "Delivery", "Inform"].map((h, i) => <th key={i} style={i === 5 || i === 7 ? { textAlign: "center" } : undefined}>{h}</th>)}
                                 </tr>
                               </thead>
                               <tbody>
                                 {g.rows.map(renderIndiaRow)}
                               </tbody>
                             </table>
+                            {(() => {
+                              const dp = ixDayPaid(g.date);
+                              if (!dp.n && !dp.missing) return null;
+                              return (
+                                <div className="dx-dayfoot" title="Total paid to couriers for every parcel despatched this day (the filters above do not change it)">
+                                  <span className="t">Day total paid</span>
+                                  {Object.entries(dp.by).sort((x, y) => y[1] - x[1]).map(([k, v]) => <span key={k} className="chip">{courierLabel(k)} {inr(v)}</span>)}
+                                  {dp.missing > 0 && <span className="miss">{dp.missing} amount{dp.missing !== 1 ? "s" : ""} not entered</span>}
+                                  <span className="tot">{inr(dp.total)}</span>
+                                </div>
+                              );
+                            })()}
                           </div>
                         );
                       })}

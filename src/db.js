@@ -2282,7 +2282,17 @@ export const dbSaveDispatchEntry = async (shopId, e) => {
   // If those columns are missing the entry is still saved (without them), and a warning is returned only when something was set.
   const conf = { delivery_confirm: e.deliveryConfirm || '', delivered_by: e.deliveredBy || '' };
   const confSet = !!(e.deliveryConfirm || e.deliveredBy);
-  let res = await write({ ...payload, ...extra, ...conf });
+  // Shipping amount paid to the courier (column: dispatch_ship_cost.sql). Only sent when the entry carries it; if the column is
+  // missing the entry is still saved without it, and a warning is returned only when an amount was actually entered.
+  const cost = (e.shipCost !== undefined) ? { ship_cost: (e.shipCost === '' || e.shipCost === null) ? null : Number(e.shipCost) } : null;
+  const costSet = !!(cost && cost.ship_cost !== null && Number.isFinite(cost.ship_cost));
+  let res = await write({ ...payload, ...extra, ...conf, ...(cost || {}) });
+  let costWarn = null;
+  if (res.error && cost) {
+    console.warn('⚠️ Dispatch save with the shipping-amount column failed, retrying without it:', res.error.message);
+    res = await write({ ...payload, ...extra, ...conf });
+    if (!res.error && costSet) costWarn = 'Saved, but the shipping amount was NOT stored — run dispatch_ship_cost.sql once in Supabase.';
+  }
   let warning = null;
   if (res.error) {
     console.warn('⚠️ Dispatch save with delivery-confirmation columns failed, retrying without them:', res.error.message);
@@ -2295,7 +2305,7 @@ export const dbSaveDispatchEntry = async (shopId, e) => {
     if (!res.error && flagged) warning = warn;
   }
   if (res.error) { console.error('❌ Save dispatch entry error:', res.error); return { error: res.error.message }; }
-  return { error: null, uuid: res.uuid, warning };
+  return { error: null, uuid: res.uuid, warning: warning || costWarn };
 };
 
 export const dbLoadDispatchLog = async (shopId) => {
@@ -2324,6 +2334,7 @@ export const dbLoadDispatchLog = async (shopId) => {
     deliveryConfirm: r.delivery_confirm || '',
     deliveredBy:  r.delivered_by || '',
     linkWarning:  r.link_warning || '',
+    shipCost:     r.ship_cost === undefined ? undefined : (r.ship_cost === null ? '' : Number(r.ship_cost)),
     createdAt:    r.created_at || '',
   }));
 };
