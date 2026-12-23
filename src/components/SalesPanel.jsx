@@ -888,20 +888,7 @@ export default function SalesPanel({
      handleReorderDrop above can sort the full, unfiltered period list with
      the exact same rules used on screen — see the comment there for why
      that matters. */
-  /* awaiting-top */
-  // ROS India: a bank payment still waiting for its customer / items is kept at
-  // the very top. Same rule as the "Awaiting Details" chip (components/awaiting).
-  const _txt = (v) => String(v == null ? "" : v).trim() !== "";
-  const _awaitingTop = (x) =>
-    isIndiaShop && !!x &&
-    String(x.tag || "").split(",").map((t) => t.trim()).includes("Awaiting Details") &&
-    !(_txt(x.customer) && (_txt(x.item) || !!x.manualLinkGroup || ["PART", "FINAL"].includes(String(x.paymentType || "").toUpperCase())));
   const compareSales = (a, b) => {
-    // Awaiting-details rows first (newest first among themselves, via the normal rules below).
-    {
-      const wA = _awaitingTop(a), wB = _awaitingTop(b);
-      if (wA !== wB) return wA ? -1 : 1;
-    }
     // Single-month view (current-month tab or an explicitly picked month):
     // manual drag order (sortpos) wins between two sales that both already
     // have one. A sale with no sortpos yet — freshly entered, never
