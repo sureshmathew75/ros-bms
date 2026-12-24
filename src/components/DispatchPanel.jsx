@@ -303,13 +303,20 @@ const courierKey = (e) => (e.shipper || "").trim().toUpperCase() || "NONE";
 const SHIPCOST_FROM = "2026-12-23";
 const shipCostOf = (e) => { const v = e && e.shipCost; if (v === "" || v === null || v === undefined) return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
 const inr = (n) => "₹" + Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+/* dispatch-unit */
+// Unit the parcel was despatched from. Stored values match the Sales page: India-Unit1 / India-Unit2 / UK-Unit. Nothing chosen = Unit 2.
+const UNITS = [["India-Unit1", "Unit 1"], ["India-Unit2", "Unit 2"], ["UK-Unit", "UK Unit"]];
+const DEFAULT_UNIT = "India-Unit2";
+const unitOf = (e) => (e && e.dispatchUnit) || DEFAULT_UNIT;
+// The shipping amount is compulsory (entered after despatch, not at entry time) only for Unit 2 parcels.
+const needsShipCost = (e) => !!e && !e.lost && unitOf(e) === DEFAULT_UNIT && shipCostOf(e) === null && (e.dispatchDate || "") >= SHIPCOST_FROM;
 // What is still missing on a parcel row (empty list = complete).
 const rowPending = (e) => {
   if (!e || e.lost) return [];
   const miss = [];
   if (!(e.trackingNo || "").trim() && !e.delivered) miss.push("tracking no.");
   if (!(e.shipper || "").trim()) miss.push("shipper");
-  if (shipCostOf(e) === null && (e.dispatchDate || "") >= SHIPCOST_FROM) miss.push("shipping amount");
+  if (needsShipCost(e)) miss.push("shipping amount");
   return miss;
 };
 
@@ -603,6 +610,12 @@ const INDIA_CSS = `
 .dx-paid input::placeholder{color:#c4a0b3;font-weight:500;font-family:'DM Sans',sans-serif}
 .dx-paid:focus-within{background:#fff}
 .dx-paid.empty{border-style:dashed}
+.dx-paid.need{border-style:solid;border-color:#f59e0b;background:#fffbeb}
+.dx-paid.need i{color:#b45309}
+.dx-paid.opt{border-color:#e2e8f0;background:#f8fafc}
+.dx-paid.opt i{color:#94a3b8}
+.dx-unit{display:block;width:100%;max-width:122px;margin-bottom:5px;border:1.5px solid #e2e8f0;border-radius:8px;background:#fff;color:#334155;font-size:12px;font-weight:700;padding:4px 6px;font-family:inherit;outline:none;cursor:pointer}
+.dx-unit.alt{border-color:#93c5fd;background:#eff6ff;color:#1d4ed8}
 .dx-dayfoot{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 18px;background:var(--acbg);border-top:2px solid var(--ac)}
 .dx-dayfoot .t{font-weight:800;color:var(--actext);text-transform:uppercase;letter-spacing:.06em;font-size:11px}
 .dx-dayfoot .chip{border:1px solid var(--ac);background:#fff;color:var(--actext);border-radius:999px;padding:3px 10px;font-weight:700;font-size:11.5px}
@@ -1219,7 +1232,7 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
     return {
       total: scope.length, transit: transit.length, delivered: delivered.length, noTrack, oldest, avg, perCourier,
       paid: scope.reduce((s, e) => s + (shipCostOf(e) || 0), 0), paidN: scope.filter(e => shipCostOf(e) !== null).length,
-      paidMissing: scope.filter(e => !e.lost && shipCostOf(e) === null && (e.dispatchDate || "") >= SHIPCOST_FROM).length,
+      paidMissing: scope.filter(e => needsShipCost(e)).length,
       todayN: scope.filter(e => e.dispatchDate === today).length, ydayN: scope.filter(e => e.dispatchDate === yday).length,
       notNotified: scope.filter(e => !e.notified).length,
     };
@@ -1248,7 +1261,7 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
     filteredEntries.forEach(x => {
       if (x.dispatchDate !== date) return;
       const c = shipCostOf(x);
-      if (c === null) { if (!x.lost && date >= SHIPCOST_FROM) missing++; return; }
+      if (c === null) { if (needsShipCost(x)) missing++; return; }
       total += c; n++; const k = courierKey(x); by[k] = (by[k] || 0) + c;
     });
     return { total, n, missing, by };
@@ -1457,7 +1470,7 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
     updateEntry(uuid, patch);
     const res = await persist(uuid, merged);
     if (res?.error) { showAlert("Could not save change: " + res.error); return; }
-    if (res?.warning && (("deliveryConfirm" in patch) || ("shipCost" in patch))) showAlert(res.warning);
+    if (res?.warning && (("deliveryConfirm" in patch) || ("shipCost" in patch) || ("dispatchUnit" in patch))) showAlert(res.warning);
     // Once both tracking number and shipper are on the row — the same
     // point that unlocks the "Send Notification" button — push it back
     // to the linked sale (tracking + carrier) and mark that sale Fulfilled.
@@ -1896,10 +1909,16 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
           {isDup && <div className="dx-warn">⚠ used on another row</div>}
         </td>
         {/* 3b · Paid for shipment (amount paid to the courier, entered after despatch) */}
-        <td style={{ width: 134 }}>
-          <label className={"dx-paid" + (shipCostOf(e) === null ? " empty" : "")} title="Amount paid to the courier for this parcel">
+        <td style={{ width: 150 }}>
+          <select className={"dx-unit" + (unitOf(e) === DEFAULT_UNIT ? "" : " alt")} value={unitOf(e)} title="Which unit this parcel was despatched from"
+            onChange={ev => saveEntry(e.uuid, { dispatchUnit: ev.target.value })}>
+            {UNITS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            {!UNITS.some(([v]) => v === unitOf(e)) && <option value={unitOf(e)}>{unitOf(e)}</option>}
+          </select>
+          <label className={"dx-paid" + (shipCostOf(e) === null ? (needsShipCost(e) ? " need" : (unitOf(e) === DEFAULT_UNIT ? " empty" : " opt")) : "")}
+            title={unitOf(e) === DEFAULT_UNIT ? "Amount paid to the courier for this parcel — needed for Unit 2 despatches (can be entered later)" : "Amount paid to the courier — optional for this unit"}>
             <i>₹</i>
-            <input className="mono" inputMode="decimal" placeholder="amount" value={e.shipCost === undefined || e.shipCost === null ? "" : e.shipCost}
+            <input className="mono" inputMode="decimal" placeholder={unitOf(e) === DEFAULT_UNIT ? "amount" : "optional"} value={e.shipCost === undefined || e.shipCost === null ? "" : e.shipCost}
               onFocus={() => { costOrigRef.current[e.uuid] = e.shipCost; }}
               onChange={ev => updateEntry(e.uuid, { shipCost: ev.target.value.replace(/[^0-9.]/g, "") })}
               onBlur={ev => commitShipCost(e, ev.target.value)} />
@@ -2379,11 +2398,11 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
                             </div>
                             <table className="dx-table">
                               <colgroup>
-                                <col style={{ width: 250 }} /><col /><col style={{ width: 200 }} /><col style={{ width: 134 }} /><col style={{ width: 158 }} /><col style={{ width: 66 }} /><col style={{ width: 128 }} /><col style={{ width: 72 }} />
+                                <col style={{ width: 250 }} /><col /><col style={{ width: 200 }} /><col style={{ width: 150 }} /><col style={{ width: 158 }} /><col style={{ width: 66 }} /><col style={{ width: 128 }} /><col style={{ width: 72 }} />
                               </colgroup>
                               <thead>
                                 <tr>
-                                  {["Customer", "Address", "Shipper / Tracking", "Paid for shipment", "Status", "Track", "Delivery", "Inform"].map((h, i) => <th key={i} style={i === 5 || i === 7 ? { textAlign: "center" } : undefined}>{h}</th>)}
+                                  {["Customer", "Address", "Shipper / Tracking", "Unit · Paid for shipment", "Status", "Track", "Delivery", "Inform"].map((h, i) => <th key={i} style={i === 5 || i === 7 ? { textAlign: "center" } : undefined}>{h}</th>)}
                                 </tr>
                               </thead>
                               <tbody>

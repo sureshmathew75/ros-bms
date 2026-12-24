@@ -2286,8 +2286,14 @@ export const dbSaveDispatchEntry = async (shopId, e) => {
   // missing the entry is still saved without it, and a warning is returned only when an amount was actually entered.
   const cost = (e.shipCost !== undefined) ? { ship_cost: (e.shipCost === '' || e.shipCost === null) ? null : Number(e.shipCost) } : null;
   const costSet = !!(cost && cost.ship_cost !== null && Number.isFinite(cost.ship_cost));
-  let res = await write({ ...payload, ...extra, ...conf, ...(cost || {}) });
+  const unitCol = (e.dispatchUnit !== undefined) ? { dispatch_unit: e.dispatchUnit || '' } : null;   // dispatch-unit (column: dispatch_unit.sql)
+  let res = await write({ ...payload, ...extra, ...conf, ...(cost || {}), ...(unitCol || {}) });
   let costWarn = null;
+  if (res.error && unitCol) {
+    console.warn('⚠️ Dispatch save with the dispatch-unit column failed, retrying without it:', res.error.message);
+    res = await write({ ...payload, ...extra, ...conf, ...(cost || {}) });
+    if (!res.error && e.dispatchUnit) costWarn = 'Saved, but the dispatch unit was NOT stored — run dispatch_unit.sql once in Supabase.';
+  }
   if (res.error && cost) {
     console.warn('⚠️ Dispatch save with the shipping-amount column failed, retrying without it:', res.error.message);
     res = await write({ ...payload, ...extra, ...conf });
@@ -2335,6 +2341,7 @@ export const dbLoadDispatchLog = async (shopId) => {
     deliveredBy:  r.delivered_by || '',
     linkWarning:  r.link_warning || '',
     shipCost:     r.ship_cost === undefined ? undefined : (r.ship_cost === null ? '' : Number(r.ship_cost)),
+    dispatchUnit: r.dispatch_unit === undefined ? undefined : (r.dispatch_unit || ''),
     createdAt:    r.created_at || '',
   }));
 };
