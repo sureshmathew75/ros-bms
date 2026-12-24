@@ -616,6 +616,15 @@ const INDIA_CSS = `
 .dx-paid.opt i{color:#94a3b8}
 .dx-unit{display:block;width:100%;max-width:122px;margin-bottom:5px;border:1.5px solid #e2e8f0;border-radius:8px;background:#fff;color:#334155;font-size:12px;font-weight:700;padding:4px 6px;font-family:inherit;outline:none;cursor:pointer}
 .dx-unit.alt{border-color:#93c5fd;background:#eff6ff;color:#1d4ed8}
+.dx-count-row{flex-wrap:wrap}
+.dx-unittabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap;width:100%;box-sizing:border-box;margin:0 0 10px;padding:9px 12px;background:#fff;border:1px solid #e2e8f0;border-radius:12px}
+.dx-unittabs.inrow{width:auto;margin:0 8px 0 0;padding:0;border:none;background:none}
+.dx-unittabs .lbl{font-size:10.5px;font-weight:800;color:#64748b;text-transform:uppercase;letter-spacing:.06em;margin-right:6px}
+.dx-utab{display:inline-flex;align-items:center;gap:7px;border:1.5px solid #e2e8f0;background:#f8fafc;color:#334155;border-radius:999px;padding:5px 12px;font-size:12.5px;font-weight:800;cursor:pointer;font-family:inherit}
+.dx-utab b{background:#e2e8f0;color:#334155;border-radius:999px;padding:1px 8px;font-size:11.5px}
+.dx-utab:hover{border-color:var(--ac)}
+.dx-utab.on{background:var(--ac);border-color:var(--ac);color:#fff}
+.dx-utab.on b{background:#fff;color:var(--actext)}
 .dx-dayfoot{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 18px;background:var(--acbg);border-top:2px solid var(--ac)}
 .dx-dayfoot .t{font-weight:800;color:var(--actext);text-transform:uppercase;letter-spacing:.06em;font-size:11px}
 .dx-dayfoot .chip{border:1px solid var(--ac);background:#fff;color:var(--actext);border-radius:999px;padding:3px 10px;font-weight:700;font-size:11.5px}
@@ -687,6 +696,7 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
   const [dayFilter, setDayFilter] = useState("all");           // "all" | "YYYY-MM-DD"
   const [listSearch, setListSearch] = useState("");            // filters rows already on the log (not the add-from-sale search)
   const [showAdd, setShowAdd] = useState(false);               // reveals the add-from-sale search box
+  const [unitFilter, setUnitFilter] = useState("ALL");   // "ALL" | India-Unit1 | India-Unit2 | UK-Unit
   const [pendFilter, setPendFilter] = useState("ALL");   // "ALL" | "pending" — rows still missing tracking / shipping amount
   const costOrigRef = useRef({});                        // amount as it was when its box got focus (save only if changed)
   const [addrFilter, setAddrFilter] = useState("ALL");        // "ALL" | "missing" — rows with no address on file
@@ -1192,19 +1202,23 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
   const ixMatchStatus = (e) => statusFilter === "ALL" || (statusFilter === "open" ? (rowTrackState(e) !== "delivered" && rowTrackState(e) !== "lost") : rowTrackState(e) === statusFilter);
   const ixMatchAddr = (e) => addrFilter === "ALL" || !(liveAddressFor(e) || "").trim();
   const ixMatchPend = (e) => pendFilter === "ALL" || rowPending(e).length > 0;
-  const ixScope = ixBase.filter(e => ixMatchCourier(e) && ixMatchStatus(e) && ixMatchAddr(e) && ixMatchPend(e));   // before the day filter
+  const ixMatchUnit = (e) => unitFilter === "ALL" || unitOf(e) === unitFilter;
+  // Parcels despatched from each unit in the chosen month (not narrowed by the Status / Courier filters).
+  const ixUnitCounts = { ALL: 0 };
+  ixBase.forEach(e => { ixUnitCounts.ALL++; const u = unitOf(e); ixUnitCounts[u] = (ixUnitCounts[u] || 0) + 1; });
+  const ixScope = ixBase.filter(e => ixMatchCourier(e) && ixMatchStatus(e) && ixMatchAddr(e) && ixMatchPend(e) && ixMatchUnit(e));   // before the day filter
   const shownEntries = !isIndiaShop ? filteredEntries : (dayFilter === "all" ? ixScope : ixScope.filter(e => e.dispatchDate === dayFilter));
   const exportEntries = isIndiaShop ? shownEntries : filteredEntries;
 
   const ixCourierCounts = {};
-  ixBase.filter(e => ixMatchStatus(e) && ixMatchAddr(e) && ixMatchPend(e)).forEach(e => { const k = courierKey(e); ixCourierCounts[k] = (ixCourierCounts[k] || 0) + 1; });
+  ixBase.filter(e => ixMatchStatus(e) && ixMatchAddr(e) && ixMatchPend(e) && ixMatchUnit(e)).forEach(e => { const k = courierKey(e); ixCourierCounts[k] = (ixCourierCounts[k] || 0) + 1; });
   const ixCourierKeys = Array.from(new Set([...Object.keys(ixCourierCounts), ...(courierFilter !== "ALL" ? [courierFilter] : [])]))
     .sort((a, b) => (ixCourierCounts[b] || 0) - (ixCourierCounts[a] || 0));
   const ixStatusCounts = { transit: 0, delivered: 0, notrack: 0, lost: 0 };
-  ixBase.filter(e => ixMatchCourier(e) && ixMatchAddr(e) && ixMatchPend(e)).forEach(e => { ixStatusCounts[rowTrackState(e)]++; });
+  ixBase.filter(e => ixMatchCourier(e) && ixMatchAddr(e) && ixMatchPend(e) && ixMatchUnit(e)).forEach(e => { ixStatusCounts[rowTrackState(e)]++; });
   const ixStatusTotal = ixStatusCounts.transit + ixStatusCounts.delivered + ixStatusCounts.notrack + ixStatusCounts.lost;
   const ixOpenTotal = ixStatusCounts.transit + ixStatusCounts.notrack;   // not yet delivered
-  const ixCourierTotal = ixBase.filter(e => ixMatchStatus(e) && ixMatchAddr(e) && ixMatchPend(e)).length;
+  const ixCourierTotal = ixBase.filter(e => ixMatchStatus(e) && ixMatchAddr(e) && ixMatchPend(e) && ixMatchUnit(e)).length;
 
   // Consecutive same-date rows → one group each (shownEntries is already date-desc).
   const ixGroups = [];
@@ -1252,8 +1266,8 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
   })();
   const ixMissingAddr = isIndiaShop ? filteredEntries.filter(e => !(liveAddressFor(e) || "").trim()).length : 0;
   const ixPendCount = isIndiaShop ? filteredEntries.filter(e => rowPending(e).length > 0).length : 0;
-  const ixFiltersActive = courierFilter !== "ALL" || statusFilter !== "open" || addrFilter !== "ALL" || pendFilter !== "ALL" || dayFilter !== "all" || monthFilter !== "all" || !!ixQ;
-  const ixClearFilters = () => { setCourierFilter("ALL"); setStatusFilter("open"); setAddrFilter("ALL"); setPendFilter("ALL"); setDayFilter("all"); setMonthFilter("all"); setListSearch(""); };
+  const ixFiltersActive = courierFilter !== "ALL" || statusFilter !== "open" || addrFilter !== "ALL" || pendFilter !== "ALL" || unitFilter !== "ALL" || dayFilter !== "all" || monthFilter !== "all" || !!ixQ;
+  const ixClearFilters = () => { setCourierFilter("ALL"); setStatusFilter("open"); setAddrFilter("ALL"); setPendFilter("ALL"); setUnitFilter("ALL"); setDayFilter("all"); setMonthFilter("all"); setListSearch(""); };
   const ixMonthTitle = monthFilter === "all" ? "All time" : monthLabel(monthFilter);
   // Total paid to couriers for ONE day (every parcel despatched that day — not affected by the Courier / Status filters).
   const ixDayPaid = (date) => {
@@ -2328,7 +2342,17 @@ export default function DispatchPanel({ shop, shopId, user, sales, onSaleUpdate,
                     </button>
                   )}
                   <div className="dx-count dx-count-row" style={{ flex: "1 1 auto", alignSelf: "flex-end", paddingBottom: 9 }}>
-                    {ixPendCount > 0 && (
+                    {/* unit-tabs */}
+              <div className="dx-unittabs inrow" title="Parcels despatched from each unit in the selected month">
+                <span className="lbl">Despatched from · {ixMonthTitle}</span>
+                {[["ALL", "All"], ...UNITS].map(([v, l]) => (
+                  <button key={v} className={"dx-utab" + (unitFilter === v ? " on" : "")}
+                    onClick={() => { setUnitFilter(v); if (v !== "ALL" && statusFilter !== "ALL") setStatusFilter("ALL"); }}>
+                    {l}<b>{ixUnitCounts[v] || 0}</b>
+                  </button>
+                ))}
+              </div>
+              {ixPendCount > 0 && (
                       <button className={"dx-warnchip pend" + (pendFilter === "pending" ? " on" : "")}
                         onClick={() => { if (pendFilter === "pending") setPendFilter("ALL"); else { setPendFilter("pending"); setStatusFilter("ALL"); } }}
                         title="Show only despatches still missing tracking number, shipper or the shipping amount">⏳ {ixPendCount} details pending</button>
