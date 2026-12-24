@@ -597,6 +597,7 @@ export default function SalesPanel({
   // as the status dropdown closes, so the unlock never lingers.
   const [fulfilUnlockedId, setFulfilUnlockedId] = useState(null);
   const [flashIds, setFlashIds] = useState(new Set());
+  const [unlinkAsk, setUnlinkAsk] = useState(null); // transaction being unlinked from its order | null
   const [linkedGroupView, setLinkedGroupView] = useState(null); // array of sales in the group | null
   const [manualLinkSale, setManualLinkSale] = useState(null); // sale being manually linked | null
   const [manualLinkQuery, setManualLinkQuery] = useState("");
@@ -1056,6 +1057,7 @@ ${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
     const rawGroups = {};
     sales.forEach(s => {
       if (inferPaymentType(s) === "FULL") return; // never grouped
+      if (String(s.manualLinkGroup || "").startsWith("solo:")) return; /* unlink-order */
       const phone = (s.phone || s.contact || "").replace(/\D/g, "").slice(-10);
       const name = normCustomerName(s.customer);
       if (!phone && !name) return;
@@ -1081,7 +1083,7 @@ ${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
         const pt = inferPaymentType(s);
         const isAdvance = pt === "ADVANCE";
         const isFinal = pt === "FINAL";
-        if (!dealOpen || isAdvance) {
+        if (!dealOpen || isAdvance || String(s.manualLinkGroup || "").startsWith("new:")) {
           groupIdx++;
           currentKey = `${custKey}__grp${groupIdx}`;
           result[currentKey] = [];
@@ -1378,6 +1380,14 @@ ${despatchSection("commitment", shop?.id, { signoff: signOff })}`;
         .forEach(s => updates.push(onInlineEdit(s.id, { manualLinkGroup: targetGroup })));
     }
     await Promise.all(updates);
+  };
+
+  /* Takes one payment out of the order it was automatically / manually joined to.
+       "new":  this payment starts a NEW order (it and any later payments of this customer form their own order)
+       "solo": only this payment is detached and stands on its own. */
+  const handleUnlinkOrder = async (sale, mode) => {
+    if (!onInlineEdit || !sale) return;
+    await onInlineEdit(sale.id, { manualLinkGroup: (mode === "solo" ? "solo:" : "new:") + sale.id });
   };
 
   const handleManualUnlink = async (sale) => {
@@ -4196,6 +4206,13 @@ Thank you for your cooperation and for shopping with ${signOff}.`;
                       <div style={{ fontWeight: 800, fontSize: 14, color: "#0f172a", whiteSpace: "nowrap" }}>
                         {fmt ? fmt(shopId, Number(gs.amount) || 0) : gs.amount}
                       </div>
+                      {!isStaff && onInlineEdit && linkedGroupView.length > 1 && (
+                        <button onClick={() => setUnlinkAsk(gs)}
+                          title="This payment belongs to a different order — take it out of this link"
+                          style={{ display: "block", marginLeft: "auto", marginTop: 6, padding: "2px 9px", borderRadius: 999, border: "1px solid #fca5a5", background: "#fff", color: "#dc2626", fontSize: 10.5, fontWeight: 800, cursor: "pointer", fontFamily: "inherit" }}>
+                          ✂ Unlink
+                        </button>
+                      )}
                       {isIndiaShop && !isStaff && Number(gs.purAmount) > 0 && (() => {
                         // same purchase saved on several linked rows → show it on the first one only
                         const k = x => String(x.purInvNo || "").trim().toLowerCase() + "|" + (Number(x.purAmount) || 0);
@@ -4396,6 +4413,36 @@ Thank you for your cooperation and for shopping with ${signOff}.`;
               }}>
               Got it
             </button>
+          </div>
+        </div>
+      )}
+      {unlinkAsk && (
+        <div style={{ position: "fixed", inset: 0, zIndex: 320, background: "rgba(15,23,42,0.55)", display: "flex", alignItems: "center", justifyContent: "center" }}
+          onClick={() => setUnlinkAsk(null)}>
+          <div onClick={e => e.stopPropagation()} style={{ background: "white", borderRadius: 16, padding: "22px 24px", maxWidth: 460, width: "92%", boxShadow: "0 20px 60px rgba(0,0,0,0.3)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+              <div style={{ fontSize: 15, fontWeight: 800, color: "#0f172a" }}>✂ Unlink this payment</div>
+              <button onClick={() => setUnlinkAsk(null)} style={{ border: "none", background: "transparent", fontSize: 18, cursor: "pointer", color: "#94a3b8" }}>✕</button>
+            </div>
+            <div style={{ fontSize: 12.5, color: "#374151", marginBottom: 14, lineHeight: 1.45, padding: "9px 12px", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 9 }}>
+              <strong>{unlinkAsk.customer || "Customer"}</strong> · {unlinkAsk.date || ""} · <strong>{fmt ? fmt(shopId, Number(unlinkAsk.amount) || 0) : unlinkAsk.amount}</strong><br />
+              {unlinkAsk.item || "—"}
+            </div>
+            <button onClick={async () => { await handleUnlinkOrder(unlinkAsk, "new"); setUnlinkAsk(null); setLinkedGroupView(null); }}
+              style={{ display: "block", width: "100%", textAlign: "left", marginBottom: 8, padding: "10px 12px", borderRadius: 10, border: "1.5px solid #86efac", background: "#f0fdf4", cursor: "pointer", fontFamily: "inherit" }}>
+              <div style={{ fontWeight: 800, fontSize: 13, color: "#166534" }}>Start a new order from this payment</div>
+              <div style={{ fontSize: 11.5, color: "#4b5563", marginTop: 2 }}>This payment and any later payments from this customer become a separate order. The earlier payments stay together as they were.</div>
+            </button>
+            <button onClick={async () => { await handleUnlinkOrder(unlinkAsk, "solo"); setUnlinkAsk(null); setLinkedGroupView(null); }}
+              style={{ display: "block", width: "100%", textAlign: "left", marginBottom: 12, padding: "10px 12px", borderRadius: 10, border: "1.5px solid #bfdbfe", background: "#eff6ff", cursor: "pointer", fontFamily: "inherit" }}>
+              <div style={{ fontWeight: 800, fontSize: 13, color: "#1d4ed8" }}>Keep only this payment on its own</div>
+              <div style={{ fontSize: 11.5, color: "#4b5563", marginTop: 2 }}>Only this payment is taken out. All the other payments stay linked to each other.</div>
+            </button>
+            <div style={{ fontSize: 11, color: "#94a3b8", lineHeight: 1.4 }}>
+              The payment keeps its current status (for example Fulfilled) — change it from the Status column if it should not be Fulfilled. Undo: 🔗+ Link → “Remove this from its current manual link”.
+            </div>
+            <button onClick={() => setUnlinkAsk(null)}
+              style={{ marginTop: 12, width: "100%", padding: "9px 0", borderRadius: 9, border: "1px solid #e2e8f0", background: "white", color: "#475569", fontWeight: 700, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit" }}>Cancel</button>
           </div>
         </div>
       )}

@@ -424,11 +424,15 @@ const tagPriorityG=(s)=>{
   if(pt==="FINAL") return 2;
   return 1; // Part, or Full
 };
+/* unlink-order */
+// "Unlink" marker kept in the sale's manualLinkGroup field: "solo:<id>" = stand-alone payment, "new:<id>" = this payment starts a new order.
+const _linkMark=(x)=>{const g=String((x&&x.manualLinkGroup)||"");return g.startsWith("solo:")?"solo":(g.startsWith("new:")?"new":"");};
 const findInstalmentGroupIds=(sale,allSales)=>{
   // Manual link always wins, regardless of payment type — this is the
   // fallback for when automatic Advance/Part/Final detection misses a
   // pairing (e.g. a payment mistakenly tagged Full instead of Final).
   let manualIds=[];
+  if(_linkMark(sale)==="solo") return [sale.id];
   if(sale.manualLinkGroup){
     manualIds=(allSales||[]).filter(s=>s.manualLinkGroup===sale.manualLinkGroup).map(s=>s.id);
   }
@@ -441,7 +445,7 @@ const findInstalmentGroupIds=(sale,allSales)=>{
   const custSales=(allSales||[]).filter(s=>{
     const sPhone=(s.phone||s.contact||"").replace(/\D/g,"").slice(-10);
     const sName=(s.customer||"").toLowerCase().trim();
-    return sName===name&&sPhone===phone&&inferPaymentType(s)!=="FULL";
+    return sName===name&&sPhone===phone&&inferPaymentType(s)!=="FULL"&&_linkMark(s)!=="solo";
   });
   const sorted=[...custSales].sort((a,b)=>{
     const d=(a.date||"").localeCompare(b.date||"");
@@ -458,7 +462,7 @@ const findInstalmentGroupIds=(sale,allSales)=>{
     const pt=inferPaymentType(s);
     const isAdvance=pt==="ADVANCE";
     const isFinal=pt==="FINAL";
-    if(!dealOpen||isAdvance){ currentGroup=[]; dealOpen=true; }
+    if(!dealOpen||isAdvance||_linkMark(s)==="new"){ currentGroup=[]; dealOpen=true; }
     currentGroup.push(s);
     if(s.id===sale.id) found=currentGroup;
     if(isFinal) dealOpen=false;
