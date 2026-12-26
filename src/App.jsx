@@ -2,6 +2,7 @@ import { loadStockDividers, saveStockDivider, deleteStockDivider, moveStockDivid
 import AddressLines from "./components/AddressLines";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import ReactDOM from "react-dom";
+import { loadPettyCashClosings, savePettyCashClosing } from "./pettyCashBooks";
 import CommandPalette from "./components/CommandPalette";
 import AnalyticsPanel from "./components/AnalyticsPanel";
 import DocumentsPanel from "./components/DocumentsPanel";
@@ -17798,6 +17799,19 @@ const PettyCashPage = ({ shopId, shop, user, users=[] }) => {
   const [editAmount, setEditAmount] = React.useState("");
   const [editDesc, setEditDesc] = React.useState("");
   const [editSpendBy, setEditSpendBy] = React.useState("");
+  /* petty-books */
+  // closed books ("Check & Clear Cash"): each one keeps the ids of the entries it contains, so old records stay visible forever
+  const [closings, setClosings] = React.useState([]);
+  const [closingsOk, setClosingsOk] = React.useState(true);   // false until petty_cash_books.sql has been run in Supabase
+  const [pcTab, setPcTab] = React.useState("book");           // "book" | "monthly" | "past"  (admin only)
+  const [showClear, setShowClear] = React.useState(false);
+  const [clearCounted, setClearCounted] = React.useState("");
+  const [clearMode, setClearMode] = React.useState("carry");  // "carry" | "zero"
+  const [clearNote, setClearNote] = React.useState("");
+  const [clearBusy, setClearBusy] = React.useState(false);
+  const [viewBook, setViewBook] = React.useState(null);
+  const [sumYear, setSumYear] = React.useState(new Date().getFullYear());
+  const [sumMonth, setSumMonth] = React.useState(null);
 
   // Full-name lookup across EVERY user (staff and admin alike) — a top-up
   // is usually entered by an admin, so this needs to resolve admin names
@@ -17815,7 +17829,10 @@ const PettyCashPage = ({ shopId, shop, user, users=[] }) => {
     : [{name: myName, label: fullNameOf(myName)}];
 
   const load = React.useCallback(()=>{
-    return dbLoadPettyCash(shopId).then(recs=>{ setRecords(recs); setLoaded(true); });
+    return Promise.all([
+      dbLoadPettyCash(shopId),
+      loadPettyCashClosings(shopId).then(c=>({ok:true,c}), ()=>({ok:false,c:[]})),
+    ]).then(([recs,cl])=>{ setRecords(recs); setClosings(cl.c); setClosingsOk(cl.ok); setLoaded(true); });
   }, [shopId]);
   React.useEffect(()=>{ load(); }, [load]);
 
@@ -17831,8 +17848,14 @@ const PettyCashPage = ({ shopId, shop, user, users=[] }) => {
   records.forEach(r=>{ byId[r.id]=r; });
   const correctedFrom = {}; // correctsId -> the row that replaced it
   records.forEach(r=>{ if (r.correctsId) correctedFrom[r.correctsId]=r; });
-  let running = 0;
-  const ledger = records.map(r=>{
+  // Books already cleared are kept (read-only) under Past Books; this page's book holds only what came after the last clearing.
+  const closedIds = new Set();
+  closings.forEach(c=>(c.ids||[]).forEach(i=>closedIds.add(String(i))));
+  const lastClosing = closings.length ? closings[closings.length-1] : null;
+  const openingBal = lastClosing ? (Number(lastClosing.carried_forward)||0) : 0;
+  const bookRecords = records.filter(r=>!closedIds.has(String(r.id)));
+  let running = openingBal;
+  const ledger = bookRecords.map(r=>{
     if (!r.isVoided) running += (r.type==="ISSUE" ? r.amount : -r.amount);
     return {...r, runningBalance: r.isVoided ? null : running};
   });
@@ -17899,6 +17922,81 @@ const PettyCashPage = ({ shopId, shop, user, users=[] }) => {
     ? (r.description ? `Cash received — ${r.description}` : "Cash received — office top-up")
     : `${r.category||"Other"}${r.description?` — ${r.description}`:""}`;
 
+  /* petty-books: Check & Clear, past books, monthly summary */
+  const money = (n) => shop.symbol + (Number(n)||0).toLocaleString();
+  const diffNote = (d) => d===0 ? "✓ Cash matched" : (d<0 ? "Short "+money(-d) : "Excess "+money(d));
+  const diffColors = (d) => d===0 ? {c:"#166534",bg:"#dcfce7",bd:"#bbf7d0"} : (d<0 ? {c:"#991b1b",bg:"#fee2e2",bd:"#fecaca"} : {c:"#92400e",bg:"#fef3c7",bd:"#fde68a"});
+  const tabNow = isAdminView ? pcTab : "book";
+  const openClear = () => {
+    if (!closingsOk) { showAlert("Clearing needs a one-time database step first: run petty_cash_books.sql in the Supabase SQL Editor, then refresh this page."); return; }
+    setClearCounted(""); setClearMode("carry"); setClearNote(""); setShowClear(true);
+  };
+  const clearCountedNum = String(clearCounted).trim()==="" ? null : Number(clearCounted);
+  const clearDiff = (clearCountedNum===null || !Number.isFinite(clearCountedNum)) ? null : Math.round((clearCountedNum - currentBalance)*100)/100;
+  const handleClear = async () => {
+    if (clearCountedNum===null || !Number.isFinite(clearCountedNum) || clearCountedNum<0) { showAlert("Enter the cash you counted (0 if the tin is empty)."); return; }
+    const counted = clearCountedNum;
+    const carried = clearMode==="zero" ? 0 : counted;
+    if (!(await showConfirm("Clear this book? Book balance "+money(currentBalance)+" · counted "+money(counted)+" — "+diffNote(clearDiff)+". The new book opens with "+money(carried)+". The old book stays in Past Books, read-only."))) return;
+    setClearBusy(true);
+    const today = new Date().toISOString().slice(0,10);
+    const dates = ledger.filter(r=>!r.isVoided&&r.date).map(r=>r.date).sort();
+    try {
+      await savePettyCashClosing({
+        shop_id: shopId, period_from: dates[0]||today, period_to: today,
+        opening: openingBal, received: totalReceived, paid: totalPaid, book_balance: currentBalance,
+        counted, difference: clearDiff, carried_forward: carried, returned: Math.round((counted-carried)*100)/100,
+        note: clearNote.trim(), closed_by: user?.name||"admin",
+        record_ids: JSON.stringify(bookRecords.map(r=>String(r.id))),
+      });
+    } catch (e) { setClearBusy(false); showAlert("Couldn't save — please check your connection and try again."); return; }
+    setClearBusy(false); setShowClear(false); setPcTab("past");
+    await load();
+  };
+  const bookRowsOf = (c) => {
+    const ids = new Set((c.ids||[]).map(String)); let run = Number(c.opening)||0;
+    return records.filter(r=>ids.has(String(r.id))).map(r=>{ if (!r.isVoided) run += (r.type==="ISSUE" ? r.amount : -r.amount); return {...r, runningBalance: r.isVoided ? null : run}; });
+  };
+  const printBook = (c) => {
+    const rows = bookRowsOf(c);
+    const esc = (t) => String(t==null?"":t).replace(/&/g,"&amp;").replace(/</g,"&lt;");
+    const td = (v, right) => "<td"+(right?" style='text-align:right'":"")+">"+esc(v)+"</td>";
+    const body = rows.map(r=>"<tr"+(r.isVoided?" style='color:#999;text-decoration:line-through'":"")+">"+td(fmtDate(r.date))+td(particularsOf(r))+td(fullNameOf(r.staffName))+td(r.type==="ISSUE"?money(r.amount):"",true)+td(r.type==="SPEND"?money(r.amount):"",true)+td(r.isVoided?"—":money(r.runningBalance),true)+"</tr>").join("");
+    const w = window.open("","_blank");
+    if (!w) { showAlert("Please allow pop-ups to print."); return; }
+    w.document.write("<html><head><title>Petty Cash book</title><style>body{font-family:Arial,sans-serif;padding:24px;color:#111}table{border-collapse:collapse;width:100%;font-size:12px}th,td{border-bottom:1px solid #ddd;padding:6px 8px;text-align:left}th{border-bottom:2px solid #111;font-size:10px;text-transform:uppercase}.s{margin:10px 0 16px;font-size:12.5px;line-height:1.7}</style></head><body>"
+      +"<h2 style='margin:0 0 4px'>Petty Cash - "+esc(shop.name||"")+"</h2><div>Book "+esc(fmtDate(c.period_from))+" to "+esc(fmtDate(c.period_to))+" - cleared by "+esc(fullNameOf(c.closed_by))+"</div>"
+      +"<div class='s'>Opening "+esc(money(c.opening))+" · Received "+esc(money(c.received))+" · Paid "+esc(money(c.paid))+" · Book balance "+esc(money(c.book_balance))+" · Counted "+esc(money(c.counted))+" · <b>"+esc(diffNote(Number(c.difference)||0))+"</b> · Carried forward "+esc(money(c.carried_forward))+(Number(c.returned)>0?" · Taken back "+esc(money(c.returned)):"")+(c.note?"<br>Note: "+esc(c.note):"")+"</div>"
+      +"<table><thead><tr><th>Date</th><th>Particulars</th><th>Entered by</th><th style='text-align:right'>Received</th><th style='text-align:right'>Paid</th><th style='text-align:right'>Balance</th></tr></thead><tbody>"+body+"</tbody></table></body></html>");
+    w.document.close(); w.focus(); setTimeout(()=>w.print(), 300);
+  };
+  // Monthly summary: every live entry from ALL books (clearing the cash never hides anything), grouped by the entry's date
+  const MONTH_NAMES = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+  const catOf = (r) => PETTY_CASH_CATEGORIES.includes(r.category) ? r.category : "Other";
+  const monthAgg = {};
+  records.forEach(r=>{
+    if (r.isVoided || !r.date) return;
+    const k = String(r.date).slice(0,7);
+    const a = monthAgg[k] || (monthAgg[k] = {received:0, paid:0, cats:{}});
+    if (r.type==="ISSUE") a.received += r.amount; else { a.paid += r.amount; const c = catOf(r); a.cats[c] = (a.cats[c]||0) + r.amount; }
+  });
+  const sumYears = Array.from(new Set(Object.keys(monthAgg).map(k=>Number(k.slice(0,4))).concat([new Date().getFullYear()]))).sort((a,b)=>b-a);
+  const monthRows = Object.keys(monthAgg).filter(k=>k.startsWith(String(sumYear))).sort().map(k=>({key:k, label: MONTH_NAMES[Number(k.slice(5,7))-1], ...monthAgg[k]}));
+  const yearTot = monthRows.reduce((t,m)=>{ t.received+=m.received; t.paid+=m.paid; PETTY_CASH_CATEGORIES.forEach(c=>{ t.cats[c]=(t.cats[c]||0)+(m.cats[c]||0); }); return t; }, {received:0, paid:0, cats:{}});
+  const maxPaid = Math.max(1, ...monthRows.map(m=>m.paid));
+  const thisMonthKey = new Date().toISOString().slice(0,7);
+  const exportMonthly = () => {
+    const lines = [["Month","Received"].concat(PETTY_CASH_CATEGORIES, ["Total paid"]).join(",")]
+      .concat(monthRows.map(m=>[m.label+" "+sumYear, m.received].concat(PETTY_CASH_CATEGORIES.map(c=>m.cats[c]||0), [m.paid]).join(",")));
+    const blob = new Blob([lines.join("\n")], {type:"text/csv;charset=utf-8"});
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "petty-cash-"+shopId+"-"+sumYear+".csv";
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  };
+  const tabBtn = (k, label) => (
+    <button key={k} onClick={()=>setPcTab(k)} style={{padding:"8px 16px",borderRadius:999,border:"1.5px solid "+(pcTab===k?shop.accent:"#e2e8f0"),background:pcTab===k?shop.accent:"white",color:pcTab===k?"white":"#334155",fontWeight:800,fontSize:12.5,cursor:"pointer",fontFamily:"inherit"}}>{label}</button>
+  );
+  const miniBtn = {padding:"7px 14px",borderRadius:9,border:"1.5px solid #cbd5e1",background:"white",color:"#0f172a",fontWeight:700,fontSize:12,cursor:"pointer",fontFamily:"inherit"};
+
   return (
     <div style={{maxWidth:1050}}>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16,flexWrap:"wrap",gap:10}}>
@@ -17911,6 +18009,9 @@ const PettyCashPage = ({ shopId, shop, user, users=[] }) => {
           <div>
             <div style={{fontSize:10,fontWeight:800,color:balanceColor,textTransform:"uppercase",letterSpacing:"0.08em",marginBottom:4}}>Current Office Balance</div>
             <div style={{fontSize:26,fontWeight:900,color:balanceColor,letterSpacing:"-0.02em"}}>{shop.symbol}{currentBalance.toLocaleString()}</div>
+            {lastClosing && (
+              <div style={{fontSize:11.5,color:"#64748b",marginTop:2}}>New book since {fmtDate(lastClosing.period_to)} · opening {money(openingBal)} carried forward</div>
+            )}
             {currentBalance<300 && (
               <div style={{fontSize:11.5,color:balanceColor,marginTop:2}}>
                 {currentBalance<=0 ? "⚠️ Balance used up — needs a top-up." : "⚠️ Running low — consider a top-up soon."}
@@ -17927,10 +18028,18 @@ const PettyCashPage = ({ shopId, shop, user, users=[] }) => {
               <div style={{fontSize:15,fontWeight:800,color:"#991b1b"}}>{shop.symbol}{totalPaid.toLocaleString()}</div>
             </div>
           </div>
+          <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+            {isAdminView && (
+              <button onClick={openClear} title="Count the cash, save this book as a statement and start a fresh one"
+                style={{padding:"10px 18px",borderRadius:9,border:"none",background:"#0f172a",color:"white",fontWeight:700,fontSize:12.5,cursor:"pointer",fontFamily:"inherit"}}>
+                ✅ Check & Clear Cash
+              </button>
+            )}
           <button onClick={()=>setShowIssue(v=>!v)}
             style={{padding:"10px 18px",borderRadius:9,border:"none",background:shop.accent,color:"white",fontWeight:700,fontSize:12.5,cursor:"pointer",fontFamily:"inherit"}}>
             ➕ Add Cash Received
           </button>
+          </div>
         </div>
 
         {showIssue && (
@@ -17990,9 +18099,17 @@ const PettyCashPage = ({ shopId, shop, user, users=[] }) => {
       </div>
 
       {/* ── the cashbook itself — ruled like a page of a ledger book ── */}
+      {isAdminView && (
+        <div style={{display:"flex",gap:6,margin:"0 0 12px",flexWrap:"wrap"}}>
+          {tabBtn("book","📒 Current Book")}
+          {tabBtn("monthly","📅 Monthly Summary")}
+          {tabBtn("past","🗂 Past Books ("+closings.length+")")}
+        </div>
+      )}
+      {tabNow==="book" && (<>
       <div style={{fontSize:13,fontWeight:800,color:"#0f172a",marginBottom:10}}>📒 Petty Cash Book</div>
       {ledger.length===0 ? (
-        <div style={{padding:40,textAlign:"center",color:"#94a3b8"}}>No petty cash activity yet.</div>
+        <div style={{padding:40,textAlign:"center",color:"#94a3b8"}}>{lastClosing ? "New book — no entries yet. Opening balance "+money(openingBal)+" carried forward." : "No petty cash activity yet."}</div>
       ) : (
         <div style={{position:"relative",border:"1px solid #e5e0d0",borderRadius:8,overflow:"auto",background:"#fffdf7",boxShadow:"0 1px 3px rgba(0,0,0,0.06)"}}>
           <table style={{width:"100%",borderCollapse:"collapse",fontSize:12.5,minWidth:820}}>
@@ -18004,6 +18121,14 @@ const PettyCashPage = ({ shopId, shop, user, users=[] }) => {
               </tr>
             </thead>
             <tbody>
+              {lastClosing && (
+                <tr style={{borderBottom:"1px solid #efebdd",background:"#fff7ed"}}>
+                  <td style={{padding:"8px 10px",whiteSpace:"nowrap",fontWeight:700}}>{fmtDate(lastClosing.period_to)}</td>
+                  <td style={{padding:"8px 10px",fontWeight:700}}>Opening balance — carried forward from the book cleared on {fmtDate(lastClosing.period_to)}</td>
+                  <td style={{padding:"8px 10px"}}>—</td><td style={{borderLeft:"1px solid #efebdd"}}/><td/>
+                  <td style={{padding:"8px 10px",textAlign:"right",fontWeight:800}}>{money(openingBal)}</td><td/>
+                </tr>
+              )}
               {ledger.map((r,i)=>{
                 // Admin controls everything. Staff control their own
                 // entries — money they logged as received as well as
@@ -18045,6 +18170,177 @@ const PettyCashPage = ({ shopId, shop, user, users=[] }) => {
               </tr>
             </tfoot>
           </table>
+        </div>
+      )}
+
+      </>)}
+
+      {/* ── Monthly Summary (admin) ── */}
+      {tabNow==="monthly" && (
+        <div>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap",marginBottom:10}}>
+            <div style={{fontSize:13,fontWeight:800,color:"#0f172a"}}>How much was paid, month by month <span style={{fontWeight:500,color:"#94a3b8"}}>— all books together; clearing the cash never hides anything</span></div>
+            <div style={{display:"flex",gap:8}}>
+              <select value={sumYear} onChange={e=>{setSumYear(Number(e.target.value)); setSumMonth(null);}} style={{...inp,padding:"7px 10px"}}>
+                {sumYears.map(y=><option key={y} value={y}>{y}</option>)}
+              </select>
+              <button onClick={exportMonthly} disabled={monthRows.length===0} style={miniBtn}>⬇ Export</button>
+            </div>
+          </div>
+          {monthRows.length===0 ? (
+            <div style={{padding:40,textAlign:"center",color:"#94a3b8"}}>No petty cash entries in {sumYear}.</div>
+          ) : (
+            <div style={{border:"1px solid #e5e0d0",borderRadius:8,overflow:"auto",background:"#fffdf7"}}>
+              <table style={{width:"100%",borderCollapse:"collapse",fontSize:12.5,minWidth:760}}>
+                <thead>
+                  <tr style={{borderBottom:"2px solid #0f172a"}}>
+                    {["MONTH","RECEIVED"].concat(PETTY_CASH_CATEGORIES.map(c=>c.toUpperCase()), ["TOTAL PAID",""]).map((h,i)=>(
+                      <th key={i} style={{padding:"9px 10px",textAlign:(i>=1&&i<=PETTY_CASH_CATEGORIES.length+2)?"right":"left",fontSize:10,fontWeight:800,color:"#57534e",letterSpacing:"0.06em",whiteSpace:"nowrap"}}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {monthRows.map(m=>(
+                    <React.Fragment key={m.key}>
+                      <tr onClick={()=>setSumMonth(sumMonth===m.key?null:m.key)} style={{borderBottom:"1px solid #efebdd",cursor:"pointer",background:sumMonth===m.key?"#fff7ed":"transparent"}} title="Click to see this month's entries">
+                        <td style={{padding:"9px 10px",fontWeight:800}}>{m.label}{m.key===thisMonthKey && <span style={{marginLeft:8,fontSize:10,fontWeight:800,background:"#fef3c7",color:"#92400e",borderRadius:999,padding:"1px 8px"}}>so far</span>}</td>
+                        <td style={{padding:"9px 10px",textAlign:"right",color:"#166534",fontWeight:700}}>{money(m.received)}</td>
+                        {PETTY_CASH_CATEGORIES.map(c=><td key={c} style={{padding:"9px 10px",textAlign:"right"}}>{money(m.cats[c]||0)}</td>)}
+                        <td style={{padding:"9px 10px",textAlign:"right",fontWeight:900,color:"#991b1b"}}>{money(m.paid)}</td>
+                        <td style={{padding:"9px 10px",width:150}}><div style={{height:8,borderRadius:4,background:shop.accent,opacity:0.85,width:Math.max(3,Math.round(m.paid/maxPaid*100))+"%"}}/></td>
+                      </tr>
+                      {sumMonth===m.key && (
+                        <tr><td colSpan={PETTY_CASH_CATEGORIES.length+4} style={{padding:"6px 14px 12px",background:"#fffaf0"}}>
+                          {records.filter(r=>!r.isVoided&&String(r.date||"").slice(0,7)===m.key).sort((a,b)=>String(a.date).localeCompare(String(b.date))).map(r=>(
+                            <div key={r.id} style={{display:"flex",justifyContent:"space-between",gap:12,fontSize:12,padding:"4px 0",borderBottom:"1px dashed #efebdd"}}>
+                              <span style={{color:"#57534e"}}>{fmtDate(r.date)} · {particularsOf(r)} · <span style={{color:"#94a3b8"}}>{fullNameOf(r.staffName)}</span></span>
+                              <span style={{fontWeight:800,color:r.type==="ISSUE"?"#166534":"#991b1b",whiteSpace:"nowrap"}}>{r.type==="ISSUE"?"+ ":"− "}{money(r.amount)}</span>
+                            </div>
+                          ))}
+                        </td></tr>
+                      )}
+                    </React.Fragment>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr style={{borderTop:"2px solid #0f172a"}}>
+                    <td style={{padding:"9px 10px",fontWeight:800}}>TOTAL {sumYear}</td>
+                    <td style={{padding:"9px 10px",textAlign:"right",fontWeight:800,color:"#166534"}}>{money(yearTot.received)}</td>
+                    {PETTY_CASH_CATEGORIES.map(c=><td key={c} style={{padding:"9px 10px",textAlign:"right",fontWeight:800}}>{money(yearTot.cats[c]||0)}</td>)}
+                    <td style={{padding:"9px 10px",textAlign:"right",fontWeight:900,color:"#991b1b"}}>{money(yearTot.paid)}</td>
+                    <td/>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+          <div style={{fontSize:11,color:"#94a3b8",marginTop:8}}>Counts live entries only (struck-out corrections are ignored). Click a month to see its entries.</div>
+        </div>
+      )}
+
+      {/* ── Past Books (admin) ── */}
+      {tabNow==="past" && (
+        <div>
+          <div style={{fontSize:13,fontWeight:800,color:"#0f172a",marginBottom:8}}>🗂 Past Books <span style={{fontWeight:500,color:"#94a3b8"}}>— kept forever, read-only</span></div>
+          {!closingsOk && <div style={{padding:14,borderRadius:10,background:"#fffbeb",border:"1px solid #fde68a",color:"#92400e",fontSize:12.5,marginBottom:10}}>One-time setup needed: run <b>petty_cash_books.sql</b> in the Supabase SQL Editor, then refresh. Until then, clearing is switched off and the book works as before.</div>}
+          {closings.length===0 ? (
+            <div style={{padding:40,textAlign:"center",color:"#94a3b8"}}>No book has been cleared yet. Use “Check & Clear Cash” when you want to count the cash and start a fresh book.</div>
+          ) : (
+            <div style={{border:"1px solid #e2e8f0",borderRadius:12,background:"white",overflow:"hidden"}}>
+              {closings.slice().reverse().map(c=>{
+                const d = Number(c.difference)||0; const col = diffColors(d);
+                return (
+                  <div key={c.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:14,flexWrap:"wrap",padding:"14px 16px",borderBottom:"1px solid #f1f5f9"}}>
+                    <div style={{minWidth:0}}>
+                      <div style={{fontSize:14,fontWeight:800,color:"#0f172a"}}>{fmtDate(c.period_from)} – {fmtDate(c.period_to)} <span style={{marginLeft:6,fontSize:11,fontWeight:800,borderRadius:999,padding:"2px 10px",color:col.c,background:col.bg,border:"1px solid "+col.bd}}>{diffNote(d)}</span></div>
+                      <div style={{fontSize:11.5,color:"#94a3b8",marginTop:3}}>Cleared by {fullNameOf(c.closed_by)} · Opening {money(c.opening)} · Received {money(c.received)} · Paid {money(c.paid)} · Book {money(c.book_balance)} · Counted {money(c.counted)} · {Number(c.returned)>0 ? "Taken back "+money(c.returned)+", carried forward "+money(c.carried_forward) : "Carried forward "+money(c.carried_forward)}{c.note ? " · “"+c.note+"”" : ""}</div>
+                    </div>
+                    <div style={{display:"flex",gap:8}}>
+                      <button onClick={()=>setViewBook(c)} style={miniBtn}>View book</button>
+                      <button onClick={()=>printBook(c)} style={miniBtn}>Print</button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── Check & Clear Cash dialog (admin) ── */}
+      {showClear && (
+        <div style={{position:"fixed",inset:0,zIndex:320,background:"rgba(15,23,42,0.55)",display:"flex",alignItems:"center",justifyContent:"center",padding:20}} onClick={()=>!clearBusy&&setShowClear(false)}>
+          <div onClick={e=>e.stopPropagation()} style={{background:"white",borderRadius:16,padding:22,maxWidth:480,width:"94%",boxShadow:"0 20px 60px rgba(0,0,0,0.3)"}}>
+            <div style={{fontSize:16,fontWeight:800,color:"#0f172a",marginBottom:4}}>✅ Check & Clear Cash</div>
+            <div style={{fontSize:11.5,color:"#94a3b8",marginBottom:14}}>Count the cash in the tin and enter it. This book is saved as a statement (kept forever) and a fresh book starts.</div>
+            <div style={{display:"flex",gap:12,marginBottom:12,alignItems:"flex-end"}}>
+              <div style={{flex:1,background:"#f8fafc",border:"1px solid #e2e8f0",borderRadius:10,padding:"10px 12px"}}>
+                <div style={{fontSize:9.5,fontWeight:800,color:"#64748b",textTransform:"uppercase",letterSpacing:"0.06em"}}>Balance in the book</div>
+                <div style={{fontSize:20,fontWeight:900,color:"#0f172a"}}>{money(currentBalance)}</div>
+              </div>
+              <div style={{flex:1}}>
+                <div style={{fontSize:9.5,fontWeight:800,color:"#64748b",textTransform:"uppercase",letterSpacing:"0.06em",marginBottom:3}}>Cash actually counted</div>
+                <input type="number" autoFocus value={clearCounted} onChange={e=>setClearCounted(e.target.value)} placeholder="0" style={{...inp,width:"100%",fontWeight:800,fontSize:15}}/>
+              </div>
+            </div>
+            {clearDiff!==null && (
+              <div style={{padding:"9px 12px",borderRadius:10,marginBottom:12,fontWeight:800,fontSize:13,color:diffColors(clearDiff).c,background:diffColors(clearDiff).bg,border:"1px solid "+diffColors(clearDiff).bd}}>
+                {diffNote(clearDiff)}{clearDiff!==0 && " — saved in the statement so the book matches the tin"}
+              </div>
+            )}
+            <div style={{fontSize:9.5,fontWeight:800,color:"#64748b",textTransform:"uppercase",letterSpacing:"0.06em",marginBottom:6}}>What happens to the counted cash?</div>
+            {[["carry","Carry forward into the new book","The new book opens with the counted cash. Nothing to hand over."],["zero","Take it all back — new book opens at "+money(0),"Use when the cash is returned to the office / admin."]].map(([k,t,d])=>(
+              <div key={k} onClick={()=>setClearMode(k)} style={{border:"1.5px solid "+(clearMode===k?"#86efac":"#e2e8f0"),background:clearMode===k?"#f0fdf4":"white",borderRadius:10,padding:"9px 12px",marginBottom:8,cursor:"pointer"}}>
+                <div style={{fontSize:13,fontWeight:800,color:"#0f172a"}}>{clearMode===k?"● ":"○ "}{t}</div>
+                <div style={{fontSize:11.5,color:"#64748b",marginTop:2}}>{d}</div>
+              </div>
+            ))}
+            <div style={{fontSize:9.5,fontWeight:800,color:"#64748b",textTransform:"uppercase",letterSpacing:"0.06em",margin:"10px 0 4px"}}>Note (optional)</div>
+            <input type="text" value={clearNote} onChange={e=>setClearNote(e.target.value)} placeholder="e.g. Month-end check" style={{...inp,width:"100%"}}/>
+            <div style={{display:"flex",gap:10,marginTop:16}}>
+              <button onClick={()=>setShowClear(false)} disabled={clearBusy} style={{flex:1,padding:"10px 0",borderRadius:9,border:"1px solid #e2e8f0",background:"white",color:"#374151",fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit"}}>Cancel</button>
+              <button onClick={handleClear} disabled={clearBusy||clearDiff===null} style={{flex:2,padding:"10px 0",borderRadius:9,border:"none",background:clearDiff===null?"#94a3b8":"#0f172a",color:"white",fontWeight:700,fontSize:13,cursor:clearDiff===null?"default":"pointer",fontFamily:"inherit"}}>{clearBusy?"Saving…":"Clear & start new book"}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── a past book, read-only ── */}
+      {viewBook && (
+        <div style={{position:"fixed",inset:0,zIndex:320,background:"rgba(15,23,42,0.55)",display:"flex",alignItems:"center",justifyContent:"center",padding:20}} onClick={()=>setViewBook(null)}>
+          <div onClick={e=>e.stopPropagation()} style={{background:"white",borderRadius:16,padding:22,maxWidth:860,width:"96%",maxHeight:"86vh",display:"flex",flexDirection:"column",boxShadow:"0 20px 60px rgba(0,0,0,0.3)"}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:4}}>
+              <div style={{fontSize:15,fontWeight:800,color:"#0f172a"}}>🗂 Book {fmtDate(viewBook.period_from)} – {fmtDate(viewBook.period_to)} <span style={{fontSize:11,fontWeight:700,color:"#94a3b8"}}>(read-only)</span></div>
+              <button onClick={()=>setViewBook(null)} style={{border:"none",background:"transparent",fontSize:18,cursor:"pointer",color:"#94a3b8"}}>✕</button>
+            </div>
+            <div style={{fontSize:12,color:"#64748b",marginBottom:10,lineHeight:1.6}}>
+              Opening {money(viewBook.opening)} · Received {money(viewBook.received)} · Paid {money(viewBook.paid)} · Book {money(viewBook.book_balance)} · Counted {money(viewBook.counted)} · <b style={{color:diffColors(Number(viewBook.difference)||0).c}}>{diffNote(Number(viewBook.difference)||0)}</b> · Carried forward {money(viewBook.carried_forward)}{Number(viewBook.returned)>0 ? " · Taken back "+money(viewBook.returned) : ""}<br/>Cleared by {fullNameOf(viewBook.closed_by)}{viewBook.note ? " — “"+viewBook.note+"”" : ""}
+            </div>
+            <div style={{overflow:"auto",border:"1px solid #e5e0d0",borderRadius:8,background:"#fffdf7"}}>
+              <table style={{width:"100%",borderCollapse:"collapse",fontSize:12.5,minWidth:640}}>
+                <thead><tr style={{borderBottom:"2px solid #0f172a"}}>
+                  {["DATE","PARTICULARS","ENTERED BY","RECEIVED","PAID","BALANCE"].map((h,i)=><th key={h} style={{padding:"8px 10px",textAlign:i>=3?"right":"left",fontSize:10,fontWeight:800,color:"#57534e",letterSpacing:"0.06em"}}>{h}</th>)}
+                </tr></thead>
+                <tbody>
+                  <tr style={{background:"#fff7ed",borderBottom:"1px solid #efebdd"}}><td style={{padding:"7px 10px"}}/><td style={{padding:"7px 10px",fontWeight:700}}>Opening balance</td><td/><td/><td/><td style={{padding:"7px 10px",textAlign:"right",fontWeight:800}}>{money(viewBook.opening)}</td></tr>
+                  {bookRowsOf(viewBook).map(r=>(
+                    <tr key={r.id} style={{borderBottom:"1px solid #efebdd",...(r.isVoided?{color:"#a8a29e",textDecoration:"line-through"}:{})}}>
+                      <td style={{padding:"7px 10px",whiteSpace:"nowrap"}}>{fmtDate(r.date)}</td>
+                      <td style={{padding:"7px 10px"}}>{particularsOf(r)}</td>
+                      <td style={{padding:"7px 10px",whiteSpace:"nowrap"}}>{fullNameOf(r.staffName)}</td>
+                      <td style={{padding:"7px 10px",textAlign:"right",color:r.isVoided?undefined:"#166534",fontWeight:700}}>{r.type==="ISSUE"?money(r.amount):""}</td>
+                      <td style={{padding:"7px 10px",textAlign:"right",color:r.isVoided?undefined:"#991b1b",fontWeight:700}}>{r.type==="SPEND"?money(r.amount):""}</td>
+                      <td style={{padding:"7px 10px",textAlign:"right",fontWeight:800,color:"#0f172a",textDecoration:"none"}}>{r.isVoided?"—":money(r.runningBalance)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:12}}>
+              <button onClick={()=>printBook(viewBook)} style={miniBtn}>Print</button>
+              <button onClick={()=>setViewBook(null)} style={miniBtn}>Close</button>
+            </div>
+          </div>
         </div>
       )}
 
